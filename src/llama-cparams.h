@@ -58,10 +58,7 @@ struct llama_cparams {
 
     size_t moe_cache_size;
     float  moe_cache_cpu_share;
-    bool    moe_cache_host_call;
-    int32_t moe_cache_cpu_threads;
     int32_t moe_cache_read_ahead;
-    bool    moe_cache_async_admit;
     bool   moe_cache_lend;
 
     std::vector<bool> embeddings_layer_inp; // [n_layer()] extract input embeddings for layer

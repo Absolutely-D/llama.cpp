@@ -138,7 +138,7 @@ static ggml_backend_buffer_i ggml_backend_metal_buffer_shared_i = {
 // exported as "ggml_backend_buffer_get_host_base" (see ggml_backend_metal_get_proc_address): the host address of the base
 // of a buffer the host may write in place with plain stores, NULL if it has none. Host memory, and Metal shared storage
 // (host and GPU address the same pages); private storage has no host address
-void * ggml_metal_buffer_get_host_base(ggml_backend_buffer_t buffer) {
+static void * ggml_metal_buffer_get_host_base(ggml_backend_buffer_t buffer) {
     if (buffer == NULL || buffer->size == 0) {
         return NULL;
     }

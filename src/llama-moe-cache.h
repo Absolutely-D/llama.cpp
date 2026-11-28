@@ -25,17 +25,13 @@ struct llama_moe_cache_lookup {
     int32_t       il      = -1;
     ggml_tensor * slots   = nullptr; // [n_expert_used, n_tokens] slots of the selected experts in the MoE cache, nullptr if the layer does not read the cache
     ggml_tensor * cpu_ids = nullptr; // [n_expert_used, n_tokens] misses computed from the host experts, -1 for the other experts, or nullptr
-    ggml_tensor * cpu_in  = nullptr; // EXP: the expert input when the host computes the misses inside the graph (see build_experts)
 };
 
 // builds the experts selected by mm_ids up to the down projection, from the MoE cache if cached: [n_embd, n_expert_used, n_tokens]
 // cur is the expert input and ids are the selected experts, for the biases and scales (see llm_graph_context::build_moe_ffn)
 // how the cache serves its misses, see llama_context_params
 struct llama_moe_cache_options {
-    bool    host_call   = false; // lookup inside the graph where the device supports GGML_OP_HOST_CALL
-    int32_t cpu_threads = 0;     // with host_call: a CPU worker computes the CPU share of the misses inside the graph
     int32_t read_ahead  = 0;     // experts per token of the next layer predicted and filled while this layer computes
-    bool    async_admit = false; // with host_call and cpu_threads: small batches compute every miss on the CPU, the cache admits in the background
     bool    lend        = false; // the banks live in the compute buffer past the bytes small batches use, see llama_moe_cache::bind
 };
 

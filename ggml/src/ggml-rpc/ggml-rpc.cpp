@@ -3113,10 +3113,7 @@ static ggml_backend_buffer_type_t ggml_backend_rpc_device_get_buffer_type(ggml_b
 
 static bool ggml_backend_rpc_device_supports_op(ggml_backend_dev_t dev, const struct ggml_tensor * op) {
     GGML_UNUSED(dev);
-    // a host call runs a function of this process, which the remote host does not have
-    if (op->op == GGML_OP_HOST_CALL) {
-        return false;
-    }
+    GGML_UNUSED(op);
     //TODO: call the remote backend and cache the results
     return true;
 }
