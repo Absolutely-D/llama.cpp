@@ -426,6 +426,11 @@ private:
             ids_data.clear();
             used.clear();
         }
+
+        // over the context's life, logged when it is freed: what the copies of large batches cost
+        size_t n_weights = 0, n_ids_reads = 0, n_uploads = 0, n_cache_copies = 0;
+        size_t upload_bytes = 0;
+        double t_ids = 0.0, t_host = 0.0; // ms: reading the ids (with the device sync), the whole callback
     };
 
     copy_experts_info copy_experts;
