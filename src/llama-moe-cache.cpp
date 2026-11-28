@@ -14,10 +14,12 @@
 #include <mutex>
 #include <thread>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -501,6 +503,8 @@ struct llama_moe_cache::impl {
         std::vector<uint8_t *> banks_host; // host address of each bank, if the device is direct
         size_t host_bytes = 0;
         int32_t n_slots = 0;
+        // the widest batch the group serves (see batch_limit), INT64_MAX where the slots hold every expert of its layers
+        int64_t max_tokens = 0;
         moe_cache_lru lru;
     };
 
@@ -533,11 +537,34 @@ struct llama_moe_cache::impl {
         size_t bytes  = 0;
     };
 
-    static constexpr int64_t max_batch = 32;
-
     int32_t n_expert_used;
 
-    stats stats_small; // up to 8 tokens per ubatch
+    // The widest batch a group serves from its slots, from the model and the cache only. A pass of n tokens can touch
+    // min(n_expert, n*n_expert_used) experts in each of the group's layers, and the group's slots are shared by all
+    // of them: while the slots hold the whole pass, a pass evicts nothing it brought in, and the next one (the next
+    // chunk of a prompt, the next token) finds them. Past that, the pass evicts its own early layers' experts before
+    // any pass reads them again, so the cache cycles through in full on every pass: each lookup is a miss in steady
+    // state, and the experts the decode keeps reusing are gone with it. Such a batch takes the wide path, which reads
+    // the same misses and leaves the slots alone. One token is always served, as before: it is what the cache is for,
+    // and the plan sizes a cache to at least one token's experts. The rule only picks a path; both are exact.
+    static int64_t batch_limit(int64_t n_slots, int64_t n_layers, int64_t n_expert, int64_t n_used) {
+        if (n_slots <= 0 || n_layers <= 0 || n_used <= 0) {
+            return 0;
+        }
+        if (n_layers*n_expert <= n_slots) {
+            return INT64_MAX; // every expert of every layer fits: no batch evicts anything
+        }
+        return std::max<int64_t>(1, n_slots/(n_layers*n_used));
+    }
+    int64_t max_small_batch() const {
+        int64_t res = 0;
+        for (const group & g : groups) {
+            res = std::max(res, g.max_tokens);
+        }
+        return res;
+    }
+
+    stats stats_small; // one token per ubatch: the decode
     stats stats_large;
     stats stats_copy;  // experts copied from the cache for large batches
     double t_fill_sync = 0.0, t_fill = 0.0; // large batches: waiting for the device before filling, and the fills
@@ -888,6 +915,7 @@ struct llama_moe_cache::impl {
                 continue;
             }
             g.lru.init(model.layers.size(), n_expert, g.n_slots);
+            g.max_tokens = batch_limit(g.n_slots, (int64_t) g.layers.size(), n_expert, n_expert_used);
             n_tensors[g.id] += g.ref.size()*(1 + g.layers.size());
             n_tensors_host  += g.layers.size()*(n_zero > 0 ? 3 : 1); // slot maps and CPU map
             for (size_t il = 0; il < alias.size(); ++il) {
@@ -1049,9 +1077,11 @@ struct llama_moe_cache::impl {
                 ggml_backend_buft_name(d.buft), d.buf_size/1024.0/1024.0, d.host_bytes/1024.0/1024.0, 100.0*cpu_share);
             for (const group & g : groups) {
                 if (g.id == (int32_t) id) {
-                    LLAMA_LOG_INFO("%s: %2zu layers, %s: %5d slots (%.1f%%, %.1f tokens worth)\n", __func__,
+                    const std::string serves = g.max_tokens == INT64_MAX ? std::string("serves any batch") :
+                        "serves batches up to " + std::to_string(g.max_tokens) + " tokens";
+                    LLAMA_LOG_INFO("%s: %2zu layers, %s: %5d slots (%.1f%%, %.1f tokens worth), %s\n", __func__,
                         g.layers.size(), ggml_type_name(g.ref.back()->type), g.n_slots, 100.0*g.n_slots/(g.layers.size()*g.ref[0]->ne[2]),
-                        (double) g.n_slots/(g.layers.size()*n_expert_used));
+                        (double) g.n_slots/(g.layers.size()*n_expert_used), serves.c_str());
                 }
             }
         }
@@ -1241,7 +1271,7 @@ struct llama_moe_cache::impl {
         if (!lend) {
             return;
         }
-        if (n_tokens > max_batch) {
+        if (n_tokens > max_small_batch()) {
             // no fill may still be writing a slot when the batch takes the memory
             fill(nullptr, 0, false);
             for (layer & l : layers) {
@@ -1263,8 +1293,10 @@ struct llama_moe_cache::impl {
         }
         const layer & l = layers[il];
 
-        // large batches use most experts of a layer, so they gain little from the cache and would evict the experts used in generation
-        if (n_tokens == 0 || n_tokens > max_batch || std::min(n_tokens*n_expert_used, l.slot_map->ne[1]) > groups[l.ig].n_slots) {
+        // a batch wider than its group serves takes the wide path (see batch_limit); and the slots must hold the experts
+        // one layer selects, which the plan does not evict while it serves that layer
+        const group & g = groups[l.ig];
+        if (n_tokens == 0 || n_tokens > g.max_tokens || std::min(n_tokens*n_expert_used, l.slot_map->ne[1]) > g.n_slots) {
             return nullptr;
         }
         GGML_ASSERT(!cpu_part || l.slot_map_cpu != nullptr);
@@ -1519,7 +1551,7 @@ struct llama_moe_cache::impl {
             }
         }
 
-        stats & st = ids.size() <= (size_t) 8*n_expert_used ? stats_small : stats_large;
+        stats & st = sel->src[0]->ne[1] == 1 ? stats_small : stats_large;
         st.hits   += n_hit;
         st.misses += fills.size() + cpu.size();
         st.cpu    += cpu.size();
@@ -1584,8 +1616,8 @@ struct llama_moe_cache::impl {
             LLAMA_LOG_INFO("llama_moe_cache: predicted experts not cached: %.2f per layer (misses: %.2f per layer)\n",
                 (double) stats_pred.uploads/std::max<size_t>(1, stats_pred.layers), (double) stats_pred.misses*n_expert_used/std::max<size_t>(1, stats_pred.selected));
         }
-        log("ubatch <= 8", stats_small);
-        log("ubatch  > 8", stats_large);
+        log("ubatch = 1", stats_small);
+        log("ubatch > 1", stats_large);
         if (stats_copy.misses > 0) {
             LLAMA_LOG_INFO("llama_moe_cache: large batches: %zu experts filled in place in %.1f ms (%.1f ms waiting for the device first)\n",
                 stats_copy.misses, t_fill, t_fill_sync);
@@ -1605,8 +1637,8 @@ bool llama_moe_cache::lends() const {
     return pimpl->lend;
 }
 
-int64_t llama_moe_cache::max_small_batch() {
-    return impl::max_batch;
+int64_t llama_moe_cache::max_small_batch() const {
+    return pimpl->max_small_batch();
 }
 
 size_t llama_moe_cache::bank_bytes(ggml_backend_t backend) const {

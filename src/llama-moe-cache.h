@@ -50,7 +50,7 @@ public:
     // the banks are bound there, and a large batch takes that memory: the cache is emptied before it (begin_ubatch) and
     // refills from the misses of the small batches after, so prefill and generation share one reservation
     bool lends() const;
-    static int64_t max_small_batch();               // the largest batch that reads and fills the cache
+    int64_t max_small_batch() const;                 // the widest batch that reads and fills the cache (see impl::batch_limit)
     size_t bank_bytes(ggml_backend_t backend) const; // the bytes the banks of backend take
     void park();                                     // unbind from the compute buffer before the scheduler is replaced
     bool bind(ggml_backend_t backend, ggml_backend_buffer_t buf, size_t offset); // false: no room, the banks got their own buffer

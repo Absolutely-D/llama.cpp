@@ -930,7 +930,8 @@ void llama_context::sched_reserve() {
         for (ggml_backend_t b : backend_ptrs) {
             ggml_backend_sched_set_min_buffer_size(sched.get(), b, 0);
         }
-        const uint32_t n_small = std::min<uint32_t>((uint32_t) llama_moe_cache::max_small_batch(), n_tokens);
+        // the widest batch the cache serves, which the lent banks must sit past (see llama_moe_cache::max_small_batch)
+        const uint32_t n_small = (uint32_t) std::max<int64_t>(1, std::min<int64_t>(moe_cache->max_small_batch(), n_tokens));
         std::vector<size_t> small(backend_ptrs.size(), 0);
         std::vector<size_t> tg(backend_ptrs.size(), 0);
         graph_reserve(n_small, n_seqs, std::min(n_small, cparams.n_outputs_max), mctx.get(), true, small.data());
