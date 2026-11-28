@@ -15,6 +15,7 @@
 #include "llama.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstring>
@@ -647,6 +648,13 @@ llama_context::llama_context(
 llama_context::~llama_context() {
     // wait for any pending asynchronous copies into the output buffers before they are freed
     synchronize();
+
+    if (copy_experts.n_weights > 0) {
+        const auto & st = copy_experts;
+        LLAMA_LOG_INFO("%s: large batches: %zu expert weights copied, ids read %zu times (%.1f ms with the device sync), "
+            "%zu uploads (%.2f MiB), %zu copies from the MoE cache, %.1f ms on the host\n", __func__, st.n_weights,
+            st.n_ids_reads, st.t_ids, st.n_uploads, st.upload_bytes/1024.0/1024.0, st.n_cache_copies, st.t_host);
+    }
 
     // when training, ggml_opt allocates extra buffers through the scheduler, so the sizes no longer match the expectation
     if (!model.no_alloc() && !opt_ctx) {
@@ -3218,6 +3226,8 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
     if (ggml_nelements(ids) == 0) {
         return true;
     }
+    const auto t_start = std::chrono::steady_clock::now();
+    st.n_weights++;
 
     const int64_t n_expert    = src->ne[2];
     const size_t  expert_size = src->nb[2];
@@ -3228,6 +3238,8 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
         st.ids_data.resize(ggml_nbytes(ids)/sizeof(int32_t));
         ggml_backend_tensor_get_async(backend, ids, st.ids_data.data(), 0, ggml_nbytes(ids));
         ggml_backend_synchronize(backend);
+        st.n_ids_reads++;
+        st.t_ids += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_start).count();
 
         st.used.assign(n_expert, false);
         for (int64_t i1 = 0; i1 < ids->ne[1]; i1++) {
@@ -3265,6 +3277,7 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
                 e++;
                 continue;
             }
+            st.n_cache_copies++;
             if (next < e) {
                 if (fill) {
                     for (int64_t i = next; i < e; ++i) {
@@ -3272,6 +3285,8 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
                     }
                 } else {
                     ggml_backend_tensor_set_async(backend, dst, (const uint8_t *) base->data + next*expert_size, next*expert_size, (e - next)*expert_size);
+                    st.n_uploads++;
+                    st.upload_bytes += (e - next)*expert_size;
                 }
             }
             e   += n;
@@ -3292,6 +3307,8 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
             }
         } else if (size > 0) {
             ggml_backend_tensor_set_async(backend, dst, (const uint8_t *) base->data + offset, offset, size);
+            st.n_uploads++;
+            st.upload_bytes += size;
         }
 
         first = last + 1;
@@ -3309,6 +3326,7 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
         st.fill_pad.clear();
     }
 
+    st.t_host += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_start).count();
     return true;
 }
 
