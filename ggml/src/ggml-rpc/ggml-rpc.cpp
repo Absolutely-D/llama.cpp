@@ -1200,8 +1200,13 @@ static size_t ggml_backend_rpc_buffer_type_get_alloc_size(ggml_backend_buffer_ty
         request.tensor = serialize_tensor(tensor);
 
         // .get_alloc_size could be a function of the tensor's srcs, so we must serialize them as well
+        // only their shape: the size is the tensor's buffer type's, and a src may be a view whose memory
+        // is not bound yet (an MoE cache bank parked while its graphs are reserved), which the server's
+        // bounds check would refuse
         for (int i = 0; i < GGML_MAX_SRC; i++) {
             request.srcs[i] = serialize_tensor(tensor->src[i]);
+            request.srcs[i].buffer = 0;
+            request.srcs[i].data   = 0;
         }
 
         LOG_DBG2("[%s] cache miss: %s, querying server\n", __func__, rpc_log_format_tensor(tensor).c_str());
