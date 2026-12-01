@@ -8,6 +8,66 @@
 #include "ggml-cpu-impl.h"
 #include "ggml-impl.h"
 #include "quants.h"
+
+#include "../aquant/aquant.h"
+// AQuant CPU wrappers
+static void quantize_row_aq1(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    aq_quantize_row(AQ_TYPE_AQ1, x, y, k);
+}
+static void ggml_vec_dot_aq1_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    (void)bs; (void)bx; (void)by; (void)nrc;
+    aq_vec_dot_q8_0(AQ_TYPE_AQ1, n, s, vx, vy);
+}
+static void quantize_row_aq2(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    aq_quantize_row(AQ_TYPE_AQ2, x, y, k);
+}
+static void ggml_vec_dot_aq2_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    (void)bs; (void)bx; (void)by; (void)nrc;
+    aq_vec_dot_q8_0(AQ_TYPE_AQ2, n, s, vx, vy);
+}
+static void quantize_row_aq2s8(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    aq_quantize_row(AQ_TYPE_AQ2S8, x, y, k);
+}
+static void ggml_vec_dot_aq2s8_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    (void)bs; (void)bx; (void)by; (void)nrc;
+    aq_vec_dot_q8_0(AQ_TYPE_AQ2S8, n, s, vx, vy);
+}
+static void quantize_row_aq3(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    aq_quantize_row(AQ_TYPE_AQ3, x, y, k);
+}
+static void ggml_vec_dot_aq3_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    (void)bs; (void)bx; (void)by; (void)nrc;
+    aq_vec_dot_q8_0(AQ_TYPE_AQ3, n, s, vx, vy);
+}
+static void quantize_row_aq3s8(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    aq_quantize_row(AQ_TYPE_AQ3S8, x, y, k);
+}
+static void ggml_vec_dot_aq3s8_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    (void)bs; (void)bx; (void)by; (void)nrc;
+    aq_vec_dot_q8_0(AQ_TYPE_AQ3S8, n, s, vx, vy);
+}
+static void quantize_row_aq4(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    aq_quantize_row(AQ_TYPE_AQ4, x, y, k);
+}
+static void ggml_vec_dot_aq4_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    (void)bs; (void)bx; (void)by; (void)nrc;
+    aq_vec_dot_q8_0(AQ_TYPE_AQ4, n, s, vx, vy);
+}
+static void quantize_row_aq4s8(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    aq_quantize_row(AQ_TYPE_AQ4S8, x, y, k);
+}
+static void ggml_vec_dot_aq4s8_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    (void)bs; (void)bx; (void)by; (void)nrc;
+    aq_vec_dot_q8_0(AQ_TYPE_AQ4S8, n, s, vx, vy);
+}
+static void quantize_row_aq5(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    aq_quantize_row(AQ_TYPE_AQ5, x, y, k);
+}
+static void ggml_vec_dot_aq5_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    (void)bs; (void)bx; (void)by; (void)nrc;
+    aq_vec_dot_q8_0(AQ_TYPE_AQ5, n, s, vx, vy);
+}
+
 #include "ggml-threading.h"
 #include "unary-ops.h"
 #include "binary-ops.h"
@@ -314,6 +374,54 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
         .from_float               = quantize_row_f8_e4m3,
         .vec_dot                  = ggml_vec_dot_f8_e4m3_f32,
         .vec_dot_type             = GGML_TYPE_F32,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_AQ1] = {
+        .from_float               = quantize_row_aq1,
+        .vec_dot                  = ggml_vec_dot_aq1_q8_0,
+        .vec_dot_type             = GGML_TYPE_Q8_0,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_AQ2] = {
+        .from_float               = quantize_row_aq2,
+        .vec_dot                  = ggml_vec_dot_aq2_q8_0,
+        .vec_dot_type             = GGML_TYPE_Q8_0,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_AQ2S8] = {
+        .from_float               = quantize_row_aq2s8,
+        .vec_dot                  = ggml_vec_dot_aq2s8_q8_0,
+        .vec_dot_type             = GGML_TYPE_Q8_0,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_AQ3] = {
+        .from_float               = quantize_row_aq3,
+        .vec_dot                  = ggml_vec_dot_aq3_q8_0,
+        .vec_dot_type             = GGML_TYPE_Q8_0,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_AQ3S8] = {
+        .from_float               = quantize_row_aq3s8,
+        .vec_dot                  = ggml_vec_dot_aq3s8_q8_0,
+        .vec_dot_type             = GGML_TYPE_Q8_0,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_AQ4] = {
+        .from_float               = quantize_row_aq4,
+        .vec_dot                  = ggml_vec_dot_aq4_q8_0,
+        .vec_dot_type             = GGML_TYPE_Q8_0,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_AQ4S8] = {
+        .from_float               = quantize_row_aq4s8,
+        .vec_dot                  = ggml_vec_dot_aq4s8_q8_0,
+        .vec_dot_type             = GGML_TYPE_Q8_0,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_AQ5] = {
+        .from_float               = quantize_row_aq5,
+        .vec_dot                  = ggml_vec_dot_aq5_q8_0,
+        .vec_dot_type             = GGML_TYPE_Q8_0,
         .nrows                    = 1,
     },
     [GGML_TYPE_Q2_K] = {

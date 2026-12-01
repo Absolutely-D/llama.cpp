@@ -39,6 +39,7 @@
 #endif // defined(GGML_USE_HIP)
 
 #include "ggml-common.h"
+#include "../aquant/aquant.h"
 
 #define STRINGIZE_IMPL(...) #__VA_ARGS__
 #define STRINGIZE(...) STRINGIZE_IMPL(__VA_ARGS__)
@@ -1122,6 +1123,70 @@ struct ggml_cuda_type_traits<GGML_TYPE_Q2_0> {
     static constexpr int qr = QR2_0;
     static constexpr int qi = QI2_0;
     static constexpr int bs = sizeof(block_q2_0);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_AQ1> {
+    static constexpr int qk = 128;
+    static constexpr int qr = 1;
+    static constexpr int qi = 4;
+    static constexpr int bs = sizeof(block_aq1);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_AQ2> {
+    static constexpr int qk = 128;
+    static constexpr int qr = 1;
+    static constexpr int qi = 4;
+    static constexpr int bs = sizeof(block_aq2);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_AQ2S8> {
+    static constexpr int qk = 128;
+    static constexpr int qr = 1;
+    static constexpr int qi = 4;
+    static constexpr int bs = sizeof(block_aq2s8);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_AQ3> {
+    static constexpr int qk = 128;
+    static constexpr int qr = 1;
+    static constexpr int qi = 4;
+    static constexpr int bs = sizeof(block_aq3);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_AQ3S8> {
+    static constexpr int qk = 128;
+    static constexpr int qr = 1;
+    static constexpr int qi = 4;
+    static constexpr int bs = sizeof(block_aq3s8);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_AQ4> {
+    static constexpr int qk = 32;
+    static constexpr int qr = 1;
+    static constexpr int qi = 1;
+    static constexpr int bs = sizeof(block_aq4);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_AQ4S8> {
+    static constexpr int qk = 32;
+    static constexpr int qr = 1;
+    static constexpr int qi = 1;
+    static constexpr int bs = sizeof(block_aq4s8);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_AQ5> {
+    static constexpr int qk = 128;
+    static constexpr int qr = 1;
+    static constexpr int qi = 4;
+    static constexpr int bs = sizeof(block_aq5);
 };
 
 template<>

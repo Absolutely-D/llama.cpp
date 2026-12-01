@@ -1,4 +1,5 @@
 #include "common.cuh"
+#include "../aquant/aquant_cuda.cuh"
 #include "convert.cuh"
 
 static __device__ __forceinline__ void dequantize_q1_0(const void * vx, const int64_t ib, const int iqs, float2 & v){
@@ -450,3 +451,19 @@ static __device__ __forceinline__ void dequantize_mxfp4(const void * vx, const i
         y[j+16] = ggml_cuda_cast<dst_t>(d * kvalues_mxfp4[q4[j] >>  4]*0.5f);
     }
 }
+
+// AQuant CUDA dequantizers
+template <int aq_type, int ts>
+static __device__ __forceinline__ void dequantize_aq_elem(const void * vx, const int64_t ib, const int iqs, float2 & v) {
+    const uint8_t * raw = (const uint8_t *)vx + ib * ts;
+    v.x = aq_dev_decode_elem(aq_type, raw, iqs);
+    v.y = aq_dev_decode_elem(aq_type, raw, iqs + 1);
+}
+static __device__ __forceinline__ void dequantize_aq1(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ1, 22>(vx, ib, iqs, v); }
+static __device__ __forceinline__ void dequantize_aq2(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ2, 38>(vx, ib, iqs, v); }
+static __device__ __forceinline__ void dequantize_aq2s8(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ2S8, 42>(vx, ib, iqs, v); }
+static __device__ __forceinline__ void dequantize_aq3(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ3, 54>(vx, ib, iqs, v); }
+static __device__ __forceinline__ void dequantize_aq3s8(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ3S8, 58>(vx, ib, iqs, v); }
+static __device__ __forceinline__ void dequantize_aq4(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ4, 19>(vx, ib, iqs, v); }
+static __device__ __forceinline__ void dequantize_aq4s8(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ4S8, 20>(vx, ib, iqs, v); }
+static __device__ __forceinline__ void dequantize_aq5(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ5, 86>(vx, ib, iqs, v); }

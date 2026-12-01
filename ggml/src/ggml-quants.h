@@ -2,6 +2,7 @@
 
 #define GGML_COMMON_DECL_C
 #include "ggml-common.h"
+#include "aquant/aquant.h"
 
 #include "ggml.h"
 
@@ -112,6 +113,33 @@ GGML_API void iq2xs_init_impl(enum ggml_type type);
 GGML_API void iq2xs_free_impl(enum ggml_type type);
 GGML_API void iq3xs_init_impl(int grid_size);
 GGML_API void iq3xs_free_impl(int grid_size);
+
+
+// AQuant
+GGML_API void quantize_row_aq1_ref(const float * GGML_RESTRICT x, block_aq1 * GGML_RESTRICT y, int64_t k);
+GGML_API void dequantize_row_aq1(const block_aq1 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API size_t quantize_aq1(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+GGML_API void quantize_row_aq2_ref(const float * GGML_RESTRICT x, block_aq2 * GGML_RESTRICT y, int64_t k);
+GGML_API void dequantize_row_aq2(const block_aq2 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API size_t quantize_aq2(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+GGML_API void quantize_row_aq2s8_ref(const float * GGML_RESTRICT x, block_aq2s8 * GGML_RESTRICT y, int64_t k);
+GGML_API void dequantize_row_aq2s8(const block_aq2s8 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API size_t quantize_aq2s8(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+GGML_API void quantize_row_aq3_ref(const float * GGML_RESTRICT x, block_aq3 * GGML_RESTRICT y, int64_t k);
+GGML_API void dequantize_row_aq3(const block_aq3 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API size_t quantize_aq3(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+GGML_API void quantize_row_aq3s8_ref(const float * GGML_RESTRICT x, block_aq3s8 * GGML_RESTRICT y, int64_t k);
+GGML_API void dequantize_row_aq3s8(const block_aq3s8 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API size_t quantize_aq3s8(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+GGML_API void quantize_row_aq4_ref(const float * GGML_RESTRICT x, block_aq4 * GGML_RESTRICT y, int64_t k);
+GGML_API void dequantize_row_aq4(const block_aq4 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API size_t quantize_aq4(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+GGML_API void quantize_row_aq4s8_ref(const float * GGML_RESTRICT x, block_aq4s8 * GGML_RESTRICT y, int64_t k);
+GGML_API void dequantize_row_aq4s8(const block_aq4s8 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API size_t quantize_aq4s8(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+GGML_API void quantize_row_aq5_ref(const float * GGML_RESTRICT x, block_aq5 * GGML_RESTRICT y, int64_t k);
+GGML_API void dequantize_row_aq5(const block_aq5 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API size_t quantize_aq5(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
 
 #ifdef __cplusplus
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common.cuh"
+#include "../aquant/aquant_cuda.cuh"
 
 #include <cstdint>
 
@@ -109,7 +110,16 @@ static __device__ __forceinline__ uint32_t unpack_ksigns(const uint8_t v) {
 #define VDR_Q1_0_Q8_1_MMVQ 1  // Process one 32-element chunk at a time for parallelism
 #define VDR_Q1_0_Q8_1_MMQ  4  // Q1_0 has 128 bits (4 ints) per block
 
-#define VDR_Q2_0_Q8_1_MMVQ 1  // Process one 32-element chunk at a time for parallelism
+#define VDR_Q2_0_Q8_1_MMVQ 1
+#define VDR_AQ1_Q8_1_MMVQ 1
+#define VDR_AQ2_Q8_1_MMVQ 1
+#define VDR_AQ2S8_Q8_1_MMVQ 1
+#define VDR_AQ3_Q8_1_MMVQ 1
+#define VDR_AQ3S8_Q8_1_MMVQ 1
+#define VDR_AQ4_Q8_1_MMVQ 1
+#define VDR_AQ4S8_Q8_1_MMVQ 1
+#define VDR_AQ5_Q8_1_MMVQ 1
+  // Process one 32-element chunk at a time for parallelism
 #define VDR_Q2_0_Q8_1_MMQ  2  // Q2_0 group 64: 128 bits (4 ints) per block, 2 32-element chunks
 
 #define VDR_Q4_0_Q8_1_MMVQ 2
@@ -1440,4 +1450,51 @@ static __device__ __forceinline__ float vec_dot_iq4_xs_q8_1(
 
     const float d = __half2float(bq4->d) * __low2float(bq8_1[iqs/4].ds);
     return d * sumi;
+}
+
+// AQuant CUDA vec_dot_q8_1
+template <int aq_type, int ts>
+static __device__ __forceinline__ float vec_dot_aq_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * ts;
+    const block_q8_1 * bq8_1_chunk = bq8_1 + iqs;
+    const int base = iqs * 32;
+    float sumf = 0.0f;
+#pragma unroll
+    for (int j = 0; j < 32; ++j) {
+        sumf += aq_dev_decode_elem(aq_type, raw, base + j) * (float)bq8_1_chunk->qs[j];
+    }
+    return sumf * __low2float(bq8_1_chunk->ds);
+}
+static __device__ __forceinline__ float vec_dot_aq1_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_aq_q8_1<AQ_TYPE_AQ1, 22>(vbq, bq8_1, kbx, iqs);
+}
+static __device__ __forceinline__ float vec_dot_aq2_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_aq_q8_1<AQ_TYPE_AQ2, 38>(vbq, bq8_1, kbx, iqs);
+}
+static __device__ __forceinline__ float vec_dot_aq2s8_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_aq_q8_1<AQ_TYPE_AQ2S8, 42>(vbq, bq8_1, kbx, iqs);
+}
+static __device__ __forceinline__ float vec_dot_aq3_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_aq_q8_1<AQ_TYPE_AQ3, 54>(vbq, bq8_1, kbx, iqs);
+}
+static __device__ __forceinline__ float vec_dot_aq3s8_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_aq_q8_1<AQ_TYPE_AQ3S8, 58>(vbq, bq8_1, kbx, iqs);
+}
+static __device__ __forceinline__ float vec_dot_aq4_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_aq_q8_1<AQ_TYPE_AQ4, 19>(vbq, bq8_1, kbx, iqs);
+}
+static __device__ __forceinline__ float vec_dot_aq4s8_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_aq_q8_1<AQ_TYPE_AQ4S8, 20>(vbq, bq8_1, kbx, iqs);
+}
+static __device__ __forceinline__ float vec_dot_aq5_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_aq_q8_1<AQ_TYPE_AQ5, 86>(vbq, bq8_1, kbx, iqs);
 }

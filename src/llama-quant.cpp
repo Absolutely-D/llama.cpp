@@ -461,6 +461,14 @@ static ggml_type fallback_type_for(const ggml_type target_type) {
         case GGML_TYPE_IQ3_S:
         case GGML_TYPE_IQ4_XS: return GGML_TYPE_IQ4_NL;
         case GGML_TYPE_Q2_0:
+        case GGML_TYPE_AQ1:
+        case GGML_TYPE_AQ2:
+        case GGML_TYPE_AQ2S8:
+        case GGML_TYPE_AQ3:
+        case GGML_TYPE_AQ3S8:
+        case GGML_TYPE_AQ4:
+        case GGML_TYPE_AQ4S8:
+        case GGML_TYPE_AQ5:
         case GGML_TYPE_Q2_K:
         case GGML_TYPE_Q3_K:
         case GGML_TYPE_TQ1_0:
@@ -590,6 +598,13 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type 
             }
             else if (ftype == LLAMA_FTYPE_MOSTLY_IQ3_XXS) {
                 new_type = GGML_TYPE_IQ3_S;
+            }
+            else if (ftype == LLAMA_FTYPE_MOSTLY_AQ1 || ftype == LLAMA_FTYPE_MOSTLY_AQ2 || ftype == LLAMA_FTYPE_MOSTLY_AQ2S8 ||
+                     ftype == LLAMA_FTYPE_MOSTLY_AQ3 || ftype == LLAMA_FTYPE_MOSTLY_AQ3S8) {
+                new_type = GGML_TYPE_AQ4S8;
+            }
+            else if (ftype == LLAMA_FTYPE_MOSTLY_AQ4 || ftype == LLAMA_FTYPE_MOSTLY_AQ4S8 || ftype == LLAMA_FTYPE_MOSTLY_AQ5) {
+                new_type = GGML_TYPE_AQ5;
             }
             else if (ftype == LLAMA_FTYPE_MOSTLY_TQ1_0 || ftype == LLAMA_FTYPE_MOSTLY_TQ2_0 || ftype == LLAMA_FTYPE_MOSTLY_Q2_0) {
                 new_type = GGML_TYPE_Q4_K;
@@ -3110,6 +3125,14 @@ ggml_type llama_ftype_get_default_type(const llama_ftype ftype) {
         case LLAMA_FTYPE_ALL_F32:     return GGML_TYPE_F32;
         case LLAMA_FTYPE_MOSTLY_Q1_0: return GGML_TYPE_Q1_0;
         case LLAMA_FTYPE_MOSTLY_Q2_0: return GGML_TYPE_Q2_0;
+        case LLAMA_FTYPE_MOSTLY_AQ1   : return GGML_TYPE_AQ1;
+        case LLAMA_FTYPE_MOSTLY_AQ2   : return GGML_TYPE_AQ2;
+        case LLAMA_FTYPE_MOSTLY_AQ2S8 : return GGML_TYPE_AQ2S8;
+        case LLAMA_FTYPE_MOSTLY_AQ3   : return GGML_TYPE_AQ3;
+        case LLAMA_FTYPE_MOSTLY_AQ3S8 : return GGML_TYPE_AQ3S8;
+        case LLAMA_FTYPE_MOSTLY_AQ4   : return GGML_TYPE_AQ4;
+        case LLAMA_FTYPE_MOSTLY_AQ4S8 : return GGML_TYPE_AQ4S8;
+        case LLAMA_FTYPE_MOSTLY_AQ5   : return GGML_TYPE_AQ5;
 
         case LLAMA_FTYPE_MOSTLY_MXFP4_MOE: return GGML_TYPE_MXFP4;
 
