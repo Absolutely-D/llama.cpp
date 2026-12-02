@@ -526,13 +526,14 @@ __device__ static inline void aq_dev_quantize_general_block(int t, const float *
     uint8_t * qs  = sub + ((ng + 1) / 2);
 
     float w_imp[128];
-    if (wb) {
-        for (int i = 0; i < qk; ++i) w_imp[i] = wb[i];
-    } else {
+    {
         float sum2 = 0.0f;
         for (int i = 0; i < qk; ++i) sum2 += xb[i] * xb[i];
         float sigma2 = sum2 / (float)qk;
-        for (int i = 0; i < qk; ++i) w_imp[i] = sqrtf(sigma2 + xb[i] * xb[i]) + 1e-12f;
+        for (int i = 0; i < qk; ++i) {
+            float sw_i = sqrtf(sigma2 + xb[i] * xb[i]) + 1e-12f;
+            w_imp[i] = wb ? (wb[i] * sw_i) : sw_i;
+        }
     }
 
     float base_scale[16];

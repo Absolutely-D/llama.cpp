@@ -811,13 +811,14 @@ void aq_quantize_row_imatrix(enum aq_type t, const float * x, void * dst, int64_
         const float * xb = x + b * qk;
         const float * wb_in = imatrix ? (imatrix + b * qk) : NULL;
         float w_imp[128];
-        if (wb_in) {
-            memcpy(w_imp, wb_in, (size_t)qk * sizeof(float));
-        } else {
+        {
             double s2 = 0.0;
             for (int i = 0; i < qk; ++i) s2 += (double)xb[i] * (double)xb[i];
             float sigma2 = (float)(s2 / (double)qk);
-            for (int i = 0; i < qk; ++i) w_imp[i] = sqrtf(sigma2 + xb[i] * xb[i]) + 1e-12f;
+            for (int i = 0; i < qk; ++i) {
+                float sw_i = sqrtf(sigma2 + xb[i] * xb[i]) + 1e-12f;
+                w_imp[i] = wb_in ? (wb_in[i] * sw_i) : sw_i;
+            }
         }
         const float * wb = w_imp;
         uint8_t * raw = (uint8_t *)dst + (size_t)b * ts;
