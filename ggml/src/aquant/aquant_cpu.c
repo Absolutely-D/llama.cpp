@@ -474,165 +474,205 @@ static void aq_quantize_aq1_row(const float * x, void * dst, int64_t k, const fl
     }
 }
 
+static float aq_make_qp_quants(int n, int nmax, const float * x, uint8_t * L, const float * quant_weights) {
+    float max = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        if (x[i] > max) max = x[i];
+    }
+    if (max == 0.0f) {
+        for (int i = 0; i < n; ++i) L[i] = 0;
+        return 0.0f;
+    }
+    float iscale = nmax / max;
+    for (int i = 0; i < n; ++i) L[i] = (uint8_t)lrintf(iscale * x[i]);
+    float scale = 1.0f / iscale;
+    float best_mse = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        float diff = x[i] - scale * L[i];
+        best_mse += quant_weights[i] * diff * diff;
+    }
+    for (int is = -4; is <= 4; ++is) {
+        if (is == 0) continue;
+        float iscale_is = (0.1f * is + nmax) / max;
+        float sumlx = 0.0f, suml2 = 0.0f;
+        for (int i = 0; i < n; ++i) {
+            int l = (int)lrintf(iscale_is * x[i]);
+            if (l > nmax) l = nmax;
+            sumlx += quant_weights[i] * x[i] * l;
+            suml2 += quant_weights[i] * l * l;
+        }
+        if (suml2 > 0.0f) {
+            float sc = sumlx / suml2;
+            float mse = 0.0f;
+            for (int i = 0; i < n; ++i) {
+                int l = (int)lrintf(iscale_is * x[i]);
+                if (l > nmax) l = nmax;
+                float diff = x[i] - sc * l;
+                mse += quant_weights[i] * diff * diff;
+            }
+            if (mse < best_mse) {
+                best_mse = mse;
+                scale = sc;
+                iscale = iscale_is;
+            }
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        int l = (int)lrintf(iscale * x[i]);
+        if (l < 0) l = 0;
+        if (l > nmax) l = nmax;
+        L[i] = (uint8_t)l;
+    }
+    return scale;
+}
+
+static float aq_make_qkx3_quants(int n, int nmax, const float * x, const float * weights,
+                                 uint8_t * L, float * the_min, float rmin, float rdelta, int nstep) {
+    float min = x[0], max = x[0];
+    float sum_w = weights[0], sum_x = sum_w * x[0];
+    for (int i = 1; i < n; ++i) {
+        if (x[i] < min) min = x[i];
+        if (x[i] > max) max = x[i];
+        float w = weights[i];
+        sum_w += w;
+        sum_x += w * x[i];
+    }
+    if (min > 0.0f) min = 0.0f;
+    if (max <= min) {
+        memset(L, 0, (size_t)n);
+        *the_min = -min;
+        return 0.0f;
+    }
+    float iscale = nmax / (max - min);
+    float scale = 1.0f / iscale;
+    float best_mad = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        int l = (int)lrintf(iscale * (x[i] - min));
+        if (l < 0) l = 0; if (l > nmax) l = nmax;
+        L[i] = (uint8_t)l;
+        float diff = scale * l + min - x[i];
+        best_mad += weights[i] * diff * diff;
+    }
+    for (int is = 0; is <= nstep; ++is) {
+        float iscale_t = (rmin + rdelta * is + nmax) / (max - min);
+        float sum_l = 0.0f, sum_l2 = 0.0f, sum_xl = 0.0f;
+        uint8_t Laux[16];
+        for (int i = 0; i < n; ++i) {
+            int l = (int)lrintf(iscale_t * (x[i] - min));
+            if (l < 0) l = 0; if (l > nmax) l = nmax;
+            Laux[i] = (uint8_t)l;
+            float w = weights[i];
+            sum_l  += w * l;
+            sum_l2 += w * l * l;
+            sum_xl += w * l * x[i];
+        }
+        float D = sum_w * sum_l2 - sum_l * sum_l;
+        if (D > 0.0f) {
+            float this_scale = (sum_w * sum_xl - sum_x * sum_l) / D;
+            float this_min   = (sum_l2 * sum_x - sum_l * sum_xl) / D;
+            if (this_min > 0.0f) {
+                this_min = 0.0f;
+                this_scale = sum_xl / sum_l2;
+            }
+            float mad = 0.0f;
+            for (int i = 0; i < n; ++i) {
+                float diff = this_scale * Laux[i] + this_min - x[i];
+                mad += weights[i] * diff * diff;
+            }
+            if (mad < best_mad) {
+                best_mad = mad;
+                scale = this_scale;
+                min = this_min;
+                memcpy(L, Laux, (size_t)n);
+            }
+        }
+    }
+    *the_min = -min;
+    return scale;
+}
+
 static void aq_quantize_aq2s8_row(const float * x, void * dst, int64_t k, const float * imatrix) {
     int64_t nb = k / 128;
-    static const float CLIPS[7] = { 1.0f, 0.94f, 0.88f, 0.82f, 0.76f, 0.70f, 0.64f };
     for (int64_t b = 0; b < nb; ++b) {
         const float * xb = x + b * 128;
         const float * wb = imatrix ? (imatrix + b * 128) : NULL;
         block_aq2s8 * out = (block_aq2s8 *)((uint8_t *)dst + (size_t)b * sizeof(block_aq2s8));
 
-        float gmin[8], gmax[8];
+        float sumx2 = 0.0f;
+        for (int i = 0; i < 128; ++i) sumx2 += xb[i] * xb[i];
+        float sigma2 = sumx2 / 128.0f;
+
+        float scales[8], mins[8], sw[8], weights[128];
+        uint8_t L[128], scq[8], mnq[8];
         for (int g = 0; g < 8; ++g) {
-            float lo = xb[g * 16], hi = lo;
-            for (int j = 1; j < 16; ++j) {
-                float v = xb[g * 16 + j];
-                if (v < lo) lo = v;
-                if (v > hi) hi = v;
+            sw[g] = 0.0f;
+            for (int j = 0; j < 16; ++j) {
+                int idx = g * 16 + j;
+                float qw = wb ? wb[idx] : 1.0f;
+                float w = qw * sqrtf(sigma2 + xb[idx] * xb[idx]);
+                weights[idx] = w;
+                sw[g] += w;
             }
-            gmin[g] = lo;
-            gmax[g] = hi;
+            scales[g] = aq_make_qkx3_quants(16, 3, xb + g * 16, weights + g * 16, L + g * 16, &mins[g], -0.9f, 0.05f, 36);
         }
 
-        double best_err = 1e300;
-        uint16_t best_d16 = 0, best_dm16 = 0;
-        uint8_t best_sc[8], best_mn[8];
-        int best_codes[128];
-        memset(best_sc, 0, sizeof(best_sc));
-        memset(best_mn, 0, sizeof(best_mn));
-        memset(best_codes, 0, sizeof(best_codes));
+        // Cross-group weighted fit for d and dmin (16 levels: AQ_SUB16 uses (q+1)/16, mins uses q/15)
+        float scales_adj[8];
+        for (int g = 0; g < 8; ++g) scales_adj[g] = scales[g];
+        float dm_raw = aq_make_qp_quants(8, 16, scales_adj, scq, sw);
+        float mm_raw = aq_make_qp_quants(8, 15, mins,       mnq, sw);
+        // Convert dm_raw * [0..16] -> df * [(q+1)/16]
+        uint16_t d16  = aq_fp32_to_fp16(dm_raw * 16.0f);
+        uint16_t dm16 = aq_fp32_to_fp16(mm_raw * 15.0f);
+        float df  = aq_fp16_to_fp32(d16);
+        float dmf = aq_fp16_to_fp32(dm16);
 
-        for (int ci = 0; ci < 7; ++ci) {
-            float clip = CLIPS[ci];
-            float opt_sc[8], opt_mn[8];
-            int codes[128];
-
-            for (int g = 0; g < 8; ++g) {
-                float mid = 0.5f * (gmin[g] + gmax[g]);
-                float half_r = 0.5f * (gmax[g] - gmin[g]) * clip;
-                float lo = mid - half_r;
-                float hi = mid + half_r;
-                float sc = (hi - lo) / 3.0f;
-                float mn = -lo;
-                if (mn < 0.0f) {
-                    // If all weights in group >= 0, keep mn=0 and fit sc to max
-                    mn = 0.0f;
-                    sc = (hi > 0.0f) ? (hi / 3.0f) : 0.0f;
-                }
-                if (sc < 1e-12f) sc = 1e-12f;
-
-                // 2-pass weighted 2x2 least squares for (sc, mn)
-                for (int it = 0; it < 2; ++it) {
-                    double sw = 0.0, sq = 0.0, sqq = 0.0, sx = 0.0, sqx = 0.0;
+        // AQuant exact-FP16-export neighbor polish on (scq[g], mnq[g]) + optimal code re-snap
+        for (int g = 0; g < 8; ++g) {
+            int sq0 = (int)scq[g] - 1;
+            if (sq0 < 0) sq0 = 0; if (sq0 > 15) sq0 = 15;
+            int mq0 = (int)mnq[g];
+            if (mq0 < 0) mq0 = 0; if (mq0 > 15) mq0 = 15;
+            int slo = (sq0 > 0) ? sq0 - 1 : 0, shi = (sq0 < 15) ? sq0 + 1 : 15;
+            int mlo = (mq0 > 0) ? mq0 - 1 : 0, mhi = (mq0 < 15) ? mq0 + 1 : 15;
+            double best_gerr = 1e300;
+            int bsq = sq0, bmq = mq0;
+            for (int sqi = slo; sqi <= shi; ++sqi) {
+                float es = df * AQ_SUB16[sqi];
+                for (int mqi = mlo; mqi <= mhi; ++mqi) {
+                    float em = dmf * ((float)mqi * (1.0f / 15.0f));
+                    double gerr = 0.0;
                     for (int j = 0; j < 16; ++j) {
                         int idx = g * 16 + j;
-                        float w = xb[idx];
-                        float imp = wb ? wb[idx] : (w * w + 1e-12f);
-                        int c = (int)lrintf((w + mn) / sc);
-                        if (c < 0) c = 0;
-                        if (c > 3) c = 3;
-                        codes[idx] = c;
-                        sw  += (double)imp;
-                        sq  += (double)imp * (double)c;
-                        sqq += (double)imp * (double)c * (double)c;
-                        sx  += (double)imp * (double)w;
-                        sqx += (double)imp * (double)c * (double)w;
+                        int c = (es > 0.0f) ? (int)lrintf((xb[idx] + em) / es) : 0;
+                        if (c < 0) c = 0; if (c > 3) c = 3;
+                        float diff = xb[idx] - (es * (float)c - em);
+                        gerr += (double)weights[idx] * (double)diff * (double)diff;
                     }
-                    double det = sqq * sw - sq * sq;
-                    if (det > 1e-12) {
-                        double sc_new = (sqx * sw - sq * sx) / det;
-                        double mn_new = -(sqq * sx - sq * sqx) / det;
-                        if (sc_new > 1e-12 && mn_new >= 0.0) {
-                            sc = (float)sc_new;
-                            mn = (float)mn_new;
-                        } else if (sc_new > 1e-12 && mn_new < 0.0) {
-                            // Clamp mn >= 0 and re-solve sc
-                            mn = 0.0f;
-                            sc = (sqq > 1e-12 && sqx > 0.0) ? (float)(sqx / sqq) : sc;
-                        }
-                    }
+                    if (gerr < best_gerr) { best_gerr = gerr; bsq = sqi; bmq = mqi; }
                 }
-                opt_sc[g] = sc;
-                opt_mn[g] = mn;
             }
-
-            float d = 0.0f, dmin = 0.0f;
-            for (int g = 0; g < 8; ++g) {
-                if (opt_sc[g] > d) d = opt_sc[g];
-                if (opt_mn[g] > dmin) dmin = opt_mn[g];
-            }
-            uint16_t d16 = aq_fp32_to_fp16(d);
-            uint16_t dm16 = aq_fp32_to_fp16(dmin);
-            float df = aq_fp16_to_fp32(d16);
-            float dmf = aq_fp16_to_fp32(dm16);
-
-            uint8_t scq[8], mnq[8];
-            double err = 0.0;
-            for (int g = 0; g < 8; ++g) {
-                int sq0 = (df > 0.0f) ? ((int)lrintf((opt_sc[g] / df) * 16.0f) - 1) : 0;
-                int mq0 = (dmf > 0.0f) ? (int)lrintf((opt_mn[g] / dmf) * 15.0f) : 0;
-                if (sq0 < 0) sq0 = 0; if (sq0 > 15) sq0 = 15;
-                if (mq0 < 0) mq0 = 0; if (mq0 > 15) mq0 = 15;
-
-                // Exact-export search over (sq0 +- 1, mq0 +- 1) + optimal code snap
-                double best_gerr = 1e300;
-                int best_sq_g = sq0, best_mq_g = mq0;
-                int slo = (sq0 > 0) ? sq0 - 1 : 0, shi = (sq0 < 15) ? sq0 + 1 : 15;
-                int mlo = (mq0 > 0) ? mq0 - 1 : 0, mhi = (mq0 < 15) ? mq0 + 1 : 15;
-                for (int sqi = slo; sqi <= shi; ++sqi) {
-                    float es = df * AQ_SUB16[sqi];
-                    for (int mqi = mlo; mqi <= mhi; ++mqi) {
-                        float em = dmf * ((float)mqi * (1.0f / 15.0f));
-                        double gerr = 0.0;
-                        for (int j = 0; j < 16; ++j) {
-                            int idx = g * 16 + j;
-                            float w = xb[idx];
-                            float imp = wb ? wb[idx] : (w * w + 1e-12f);
-                            int c = (es > 0.0f) ? (int)lrintf((w + em) / es) : 0;
-                            if (c < 0) c = 0; if (c > 3) c = 3;
-                            float diff = w - (es * (float)c - em);
-                            gerr += (double)imp * (double)diff * (double)diff;
-                        }
-                        if (gerr < best_gerr) {
-                            best_gerr = gerr;
-                            best_sq_g = sqi;
-                            best_mq_g = mqi;
-                        }
-                    }
-                }
-                scq[g] = (uint8_t)best_sq_g;
-                mnq[g] = (uint8_t)best_mq_g;
-                float es = df * AQ_SUB16[best_sq_g];
-                float em = dmf * ((float)best_mq_g * (1.0f / 15.0f));
-                for (int j = 0; j < 16; ++j) {
-                    int idx = g * 16 + j;
-                    int c = (es > 0.0f) ? (int)lrintf((xb[idx] + em) / es) : 0;
-                    if (c < 0) c = 0; if (c > 3) c = 3;
-                    codes[idx] = c;
-                }
-                err += best_gerr;
-            }
-            if (err < best_err) {
-                best_err = err;
-                best_d16 = d16;
-                best_dm16 = dm16;
-                memcpy(best_sc, scq, 8);
-                memcpy(best_mn, mnq, 8);
-                memcpy(best_codes, codes, 128 * sizeof(int));
+            scq[g] = (uint8_t)bsq;
+            mnq[g] = (uint8_t)bmq;
+            float es = df * AQ_SUB16[bsq];
+            float em = dmf * ((float)bmq * (1.0f / 15.0f));
+            for (int j = 0; j < 16; ++j) {
+                int idx = g * 16 + j;
+                int c = (es > 0.0f) ? (int)lrintf((xb[idx] + em) / es) : 0;
+                if (c < 0) c = 0; if (c > 3) c = 3;
+                L[idx] = (uint8_t)c;
             }
         }
 
-        out->d = best_d16;
-        out->dmin = best_dm16;
-        memset(out->scales, 0, 4);
-        memset(out->mins, 0, 4);
-        for (int g = 0; g < 8; ++g) {
-            out->scales[g >> 1] |= (uint8_t)(best_sc[g] << ((g & 1) * 4));
-            out->mins[g >> 1]   |= (uint8_t)(best_mn[g] << ((g & 1) * 4));
+        out->d = d16;
+        out->dmin = dm16;
+        for (int g = 0; g < 4; ++g) {
+            out->scales[g] = (uint8_t)(scq[2*g] | (scq[2*g+1] << 4));
+            out->mins[g]   = (uint8_t)(mnq[2*g] | (mnq[2*g+1] << 4));
         }
         memset(out->qs, 0, 32);
         for (int i = 0; i < 128; ++i) {
-            out->qs[i >> 2] |= (uint8_t)((best_codes[i] & 3) << ((i & 3) * 2));
+            out->qs[i >> 2] |= (uint8_t)((L[i] & 3) << ((i & 3) * 2));
         }
     }
 }
