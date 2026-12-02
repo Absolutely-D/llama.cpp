@@ -190,7 +190,7 @@ static double aq_eval_for_d16(
             double gerr = 0.0;
             for (int j = 0; j < gsize; ++j) {
                 int idx = g * gsize + j;
-                float imp = wb ? wb[idx] : 1.0f;
+                float imp = wb ? wb[idx] : (xb[idx] * xb[idx] + 1e-12f);
                 float diff = xb[idx] - e * aq_book_val(t, codes[idx]);
                 gerr += (double)imp * (double)diff * (double)diff;
             }
@@ -314,7 +314,7 @@ static void aq_quantize_aq1_row(const float * x, void * dst, int64_t k, const fl
 
 static void aq_quantize_aq2s8_row(const float * x, void * dst, int64_t k, const float * imatrix) {
     int64_t nb = k / 128;
-    static const float CLIPS[3] = { 1.0f, 0.88f, 0.76f };
+    static const float CLIPS[7] = { 1.0f, 0.94f, 0.88f, 0.82f, 0.76f, 0.70f, 0.64f };
     for (int64_t b = 0; b < nb; ++b) {
         const float * xb = x + b * 128;
         const float * wb = imatrix ? (imatrix + b * 128) : NULL;
@@ -340,7 +340,7 @@ static void aq_quantize_aq2s8_row(const float * x, void * dst, int64_t k, const 
         memset(best_mn, 0, sizeof(best_mn));
         memset(best_codes, 0, sizeof(best_codes));
 
-        for (int ci = 0; ci < 3; ++ci) {
+        for (int ci = 0; ci < 7; ++ci) {
             float clip = CLIPS[ci];
             float opt_sc[8], opt_mn[8];
             int codes[128];
@@ -365,7 +365,7 @@ static void aq_quantize_aq2s8_row(const float * x, void * dst, int64_t k, const 
                     for (int j = 0; j < 16; ++j) {
                         int idx = g * 16 + j;
                         float w = xb[idx];
-                        float imp = wb ? wb[idx] : 1.0f;
+                        float imp = wb ? wb[idx] : (w * w + 1e-12f);
                         int c = (int)lrintf((w + mn) / sc);
                         if (c < 0) c = 0;
                         if (c > 3) c = 3;
@@ -425,7 +425,7 @@ static void aq_quantize_aq2s8_row(const float * x, void * dst, int64_t k, const 
                         for (int j = 0; j < 16; ++j) {
                             int idx = g * 16 + j;
                             float w = xb[idx];
-                            float imp = wb ? wb[idx] : 1.0f;
+                            float imp = wb ? wb[idx] : (w * w + 1e-12f);
                             int c = (es > 0.0f) ? (int)lrintf((w + em) / es) : 0;
                             if (c < 0) c = 0; if (c > 3) c = 3;
                             float diff = w - (es * (float)c - em);
@@ -554,7 +554,7 @@ void aq_quantize_row_imatrix(enum aq_type t, const float * x, void * dst, int64_
                     for (int j = 0; j < gsize; ++j) {
                         int idx = g * gsize + j;
                         float w = xb[idx];
-                        float imp = wb ? wb[idx] : 1.0f;
+                        float imp = wb ? wb[idx] : (xb[idx] * xb[idx] + 1e-12f);
                         int c = aq_encode_val(t, (e > 0.0f) ? (w / e) : 0.0f);
                         codes[idx] = c;
                         float qv = aq_book_val(t, c);
@@ -601,7 +601,7 @@ void aq_quantize_row_imatrix(enum aq_type t, const float * x, void * dst, int64_
                 double num = 0.0, den = 0.0;
                 for (int j = 0; j < gsize; ++j) {
                     int idx = g * gsize + j;
-                    float imp = wb ? wb[idx] : 1.0f;
+                    float imp = wb ? wb[idx] : (xb[idx] * xb[idx] + 1e-12f);
                     float qv = aq_book_val(t, codes[idx]);
                     num += (double)imp * (double)xb[idx] * (double)qv;
                     den += (double)imp * (double)qv * (double)qv;
@@ -611,7 +611,7 @@ void aq_quantize_row_imatrix(enum aq_type t, const float * x, void * dst, int64_
                     for (int j = 0; j < gsize; ++j) {
                         int idx = g * gsize + j;
                         int c0 = codes[idx];
-                        float imp = wb ? wb[idx] : 1.0f;
+                        float imp = wb ? wb[idx] : (xb[idx] * xb[idx] + 1e-12f);
                         float w = xb[idx];
                         float q0 = aq_book_val(t, c0);
                         double best_score = (den > 1e-12 && num > 0.0) ? ((num * num) / den) : 0.0;
@@ -718,7 +718,7 @@ void aq_quantize_row_imatrix(enum aq_type t, const float * x, void * dst, int64_
                     int idx = g * gsize + j;
                     int c = aq_encode_val(t, (e > 0.0f) ? (xb[idx] / e) : 0.0f);
                     snap_codes[idx] = c;
-                    float imp = wb ? wb[idx] : 1.0f;
+                    float imp = wb ? wb[idx] : (xb[idx] * xb[idx] + 1e-12f);
                     float diff = xb[idx] - e * aq_book_val(t, c);
                     snap_err += (double)imp * (double)diff * (double)diff;
                 }
