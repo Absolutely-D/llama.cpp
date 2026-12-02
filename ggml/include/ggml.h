@@ -268,7 +268,9 @@ extern "C" {
         GGML_TYPE_AQ4     = 49,
         GGML_TYPE_AQ4S8   = 50,
         GGML_TYPE_AQ5     = 51,
-        GGML_TYPE_COUNT   = 52,
+        GGML_TYPE_AQ2H    = 52,
+        GGML_TYPE_AQ2S8H  = 53,
+        GGML_TYPE_COUNT   = 54,
     };
 
     // [TAG_GGML_PREC]
@@ -333,6 +335,8 @@ extern "C" {
         GGML_FTYPE_MOSTLY_AQ4     = 35, // except 1d tensors
         GGML_FTYPE_MOSTLY_AQ4S8   = 36, // except 1d tensors
         GGML_FTYPE_MOSTLY_AQ5     = 37, // except 1d tensors
+        GGML_FTYPE_MOSTLY_AQ2H    = 38, // except 1d tensors
+        GGML_FTYPE_MOSTLY_AQ2S8H  = 39, // except 1d tensors
     };
 
     // available tensor operations:

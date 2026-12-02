@@ -102,6 +102,22 @@ static inline int aq_encode_val(enum aq_type t, float v) {
     }
 }
 
+
+static inline void aq_fwht_128(float * v) {
+    for (int len = 1; len < 128; len <<= 1) {
+        for (int i = 0; i < 128; i += (len << 1)) {
+            for (int j = 0; j < len; ++j) {
+                float a = v[i + j];
+                float b = v[i + j + len];
+                v[i + j]       = a + b;
+                v[i + j + len] = a - b;
+            }
+        }
+    }
+    const float inv_sqrt128 = 0.08838834764831844f; // 1.0 / sqrt(128.0)
+    for (int i = 0; i < 128; ++i) v[i] *= inv_sqrt128;
+}
+
 int aq_block_size(enum aq_type t) {
     return (t == AQ_TYPE_AQ4 || t == AQ_TYPE_AQ4S8) ? 32 : 128;
 }
@@ -109,8 +125,10 @@ int aq_block_size(enum aq_type t) {
 size_t aq_type_size(enum aq_type t) {
     switch (t) {
         case AQ_TYPE_AQ1:   return sizeof(block_aq1);
-        case AQ_TYPE_AQ2:   return sizeof(block_aq2);
-        case AQ_TYPE_AQ2S8: return sizeof(block_aq2s8);
+        case AQ_TYPE_AQ2:
+        case AQ_TYPE_AQ2H:  return sizeof(block_aq2);
+        case AQ_TYPE_AQ2S8:
+        case AQ_TYPE_AQ2S8H: return sizeof(block_aq2s8);
         case AQ_TYPE_AQ3:   return sizeof(block_aq3);
         case AQ_TYPE_AQ3S8: return sizeof(block_aq3s8);
         case AQ_TYPE_AQ4:   return sizeof(block_aq4);
@@ -123,8 +141,10 @@ size_t aq_type_size(enum aq_type t) {
 const char * aq_type_name(enum aq_type t) {
     switch (t) {
         case AQ_TYPE_AQ1:   return "aq1";
-        case AQ_TYPE_AQ2:   return "aq2";
-        case AQ_TYPE_AQ2S8: return "aq2s8";
+        case AQ_TYPE_AQ2:    return "aq2";
+        case AQ_TYPE_AQ2H:   return "aq2h";
+        case AQ_TYPE_AQ2S8:  return "aq2s8";
+        case AQ_TYPE_AQ2S8H: return "aq2s8h";
         case AQ_TYPE_AQ3:   return "aq3";
         case AQ_TYPE_AQ3S8: return "aq3s8";
         case AQ_TYPE_AQ4:   return "aq4";
@@ -456,6 +476,19 @@ static void aq_quantize_aq2s8_row(const float * x, void * dst, int64_t k, const 
 }
 
 void aq_quantize_row_imatrix(enum aq_type t, const float * x, void * dst, int64_t k, const float * imatrix) {
+    if (t == AQ_TYPE_AQ2H || t == AQ_TYPE_AQ2S8H) {
+        enum aq_type base_t = (t == AQ_TYPE_AQ2H) ? AQ_TYPE_AQ2 : AQ_TYPE_AQ2S8;
+        size_t ts_h = aq_type_size(base_t);
+        int64_t nb_h = k / 128;
+        float rot[128];
+        for (int64_t b = 0; b < nb_h; ++b) {
+            memcpy(rot, x + b * 128, 128 * sizeof(float));
+            aq_fwht_128(rot);
+            // FWHT mixes all 128 coordinates equally, so use uniform/mean block importance if imatrix is set
+            aq_quantize_row_imatrix(base_t, rot, (uint8_t *)dst + (size_t)b * ts_h, 128, NULL);
+        }
+        return;
+    }
     if (t == AQ_TYPE_AQ1) { aq_quantize_aq1_row(x, dst, k, imatrix); return; }
     if (t == AQ_TYPE_AQ2S8) { aq_quantize_aq2s8_row(x, dst, k, imatrix); return; }
     int qk = aq_block_size(t);
@@ -742,6 +775,13 @@ void aq_quantize_row(enum aq_type t, const float * x, void * dst, int64_t k) {
 }
 
 void aq_dequantize_row(enum aq_type t, const void * src, float * y, int64_t k) {
+    if (t == AQ_TYPE_AQ2H || t == AQ_TYPE_AQ2S8H) {
+        enum aq_type base_t = (t == AQ_TYPE_AQ2H) ? AQ_TYPE_AQ2 : AQ_TYPE_AQ2S8;
+        aq_dequantize_row(base_t, src, y, k);
+        int64_t nb_h = k / 128;
+        for (int64_t b = 0; b < nb_h; ++b) aq_fwht_128(y + b * 128);
+        return;
+    }
     int qk = aq_block_size(t);
     int gsize = (t == AQ_TYPE_AQ2S8 || t == AQ_TYPE_AQ3S8 || t == AQ_TYPE_AQ4S8) ? 8 : 16;
     size_t ts = aq_type_size(t);
@@ -857,6 +897,29 @@ void aq_quantize_q8_0(const float * x, aq_block_q8_0 * dst, int64_t k) {
 }
 
 void aq_vec_dot_q8_0(enum aq_type t, int n, float * s, const void * vx, const void * vy) {
+    if (t == AQ_TYPE_AQ2H || t == AQ_TYPE_AQ2S8H) {
+        enum aq_type base_t = (t == AQ_TYPE_AQ2H) ? AQ_TYPE_AQ2 : AQ_TYPE_AQ2S8;
+        size_t ts_h = aq_type_size(base_t);
+        int nb_h = n / 128;
+        const aq_block_q8_0 * yq = (const aq_block_q8_0 *)vy;
+        const uint8_t * px = (const uint8_t *)vx;
+        double total = 0.0;
+        float wrot[128], xrot[128];
+        for (int b = 0; b < nb_h; ++b) {
+            aq_dequantize_row(base_t, px + (size_t)b * ts_h, wrot, 128);
+            for (int q = 0; q < 4; ++q) {
+                const aq_block_q8_0 * yqb = &yq[b * 4 + q];
+                float dy = aq_fp16_to_fp32(yqb->d);
+                for (int j = 0; j < 32; ++j) xrot[q * 32 + j] = dy * (float)yqb->qs[j];
+            }
+            aq_fwht_128(xrot);
+            double bsum = 0.0;
+            for (int i = 0; i < 128; ++i) bsum += (double)wrot[i] * (double)xrot[i];
+            total += bsum;
+        }
+        *s = (float)total;
+        return;
+    }
     int qk = aq_block_size(t);
     int gsize = (t == AQ_TYPE_AQ2S8 || t == AQ_TYPE_AQ3S8 || t == AQ_TYPE_AQ4S8) ? 8 : 16;
     size_t ts = aq_type_size(t);

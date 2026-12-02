@@ -467,3 +467,5 @@ static __device__ __forceinline__ void dequantize_aq3s8(const void * vx, const i
 static __device__ __forceinline__ void dequantize_aq4(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ4, 19>(vx, ib, iqs, v); }
 static __device__ __forceinline__ void dequantize_aq4s8(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ4S8, 20>(vx, ib, iqs, v); }
 static __device__ __forceinline__ void dequantize_aq5(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ5, 86>(vx, ib, iqs, v); }
+static __device__ __forceinline__ void dequantize_aq2h(const void * vx, const int64_t ib, const int iqs, float2 & v) { const uint8_t * raw = (const uint8_t *)vx + ib * 38; v.x = aq_dev_decode_any(AQ_TYPE_AQ2H, raw, iqs); v.y = aq_dev_decode_any(AQ_TYPE_AQ2H, raw, iqs + 1); }
+static __device__ __forceinline__ void dequantize_aq2s8h(const void * vx, const int64_t ib, const int iqs, float2 & v) { const uint8_t * raw = (const uint8_t *)vx + ib * 44; v.x = aq_dev_decode_any(AQ_TYPE_AQ2S8H, raw, iqs); v.y = aq_dev_decode_any(AQ_TYPE_AQ2S8H, raw, iqs + 1); }

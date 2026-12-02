@@ -26,8 +26,10 @@ enum aq_type {
     AQ_TYPE_AQ3S8 = 4, // 3-bit N3 book, QK=128, SUB16 per 8  (58 B/blk -> 3.625 bpw)
     AQ_TYPE_AQ4   = 5, // 4-bit N4 book, QK=32,  SUB16 per 16 (19 B/blk -> 4.750 bpw)
     AQ_TYPE_AQ4S8 = 6, // 4-bit N4 book, QK=32,  SUB16 per 8  (20 B/blk -> 5.000 bpw)
-    AQ_TYPE_AQ5   = 7, // 5-bit uniform, QK=128, SUB16 per 16 (86 B/blk -> 5.375 bpw)
-    AQ_TYPE_COUNT = 8,
+    AQ_TYPE_AQ5    = 7, // 5-bit uniform, QK=128, SUB16 per 16 (86 B/blk -> 5.375 bpw)
+    AQ_TYPE_AQ2H   = 8, // 2-bit N2 + FWHT-128 (38 B/blk -> 2.375 bpw)
+    AQ_TYPE_AQ2S8H = 9, // 2-bit asymm + FWHT-128 (44 B/blk -> 2.750 bpw)
+    AQ_TYPE_COUNT  = 10,
 };
 
 #pragma pack(push, 1)

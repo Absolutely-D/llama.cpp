@@ -5660,6 +5660,14 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
             {
                 VALIDATE_ROW_DATA_D_F16_IMPL(block_aq4s8, data, nb);
             } break;
+        case GGML_TYPE_AQ2H:
+            {
+                VALIDATE_ROW_DATA_D_F16_IMPL(block_aq2, data, nb);
+            } break;
+        case GGML_TYPE_AQ2S8H:
+            {
+                VALIDATE_ROW_DATA_D_F16_IMPL(block_aq2s8, data, nb);
+            } break;
         case GGML_TYPE_AQ5:
             {
                 VALIDATE_ROW_DATA_D_F16_IMPL(block_aq5, data, nb);
@@ -5939,4 +5947,24 @@ size_t quantize_aq5(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, i
         }
     }
     return (size_t)nrows * (size_t)(n_per_row / 128) * sizeof(block_aq5);
+}
+void quantize_row_aq2h_ref(const float * GGML_RESTRICT x, block_aq2 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ2H, x, y, k); }
+void dequantize_row_aq2h(const block_aq2 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ2H, x, y, k); }
+size_t quantize_aq2h(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
+    if (!imatrix) { aq_quantize_row(AQ_TYPE_AQ2H, src, dst, (int64_t)nrows * n_per_row); }
+    else {
+        size_t row_size = (size_t)(n_per_row / 128) * sizeof(block_aq2);
+        for (int64_t r = 0; r < nrows; ++r) aq_quantize_row_imatrix(AQ_TYPE_AQ2H, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
+    }
+    return (size_t)nrows * (size_t)(n_per_row / 128) * sizeof(block_aq2);
+}
+void quantize_row_aq2s8h_ref(const float * GGML_RESTRICT x, block_aq2s8 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ2S8H, x, y, k); }
+void dequantize_row_aq2s8h(const block_aq2s8 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ2S8H, x, y, k); }
+size_t quantize_aq2s8h(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
+    if (!imatrix) { aq_quantize_row(AQ_TYPE_AQ2S8H, src, dst, (int64_t)nrows * n_per_row); }
+    else {
+        size_t row_size = (size_t)(n_per_row / 128) * sizeof(block_aq2s8);
+        for (int64_t r = 0; r < nrows; ++r) aq_quantize_row_imatrix(AQ_TYPE_AQ2S8H, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
+    }
+    return (size_t)nrows * (size_t)(n_per_row / 128) * sizeof(block_aq2s8);
 }

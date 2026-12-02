@@ -1181,6 +1181,8 @@ struct ggml_cuda_type_traits<GGML_TYPE_AQ4S8> {
     static constexpr int bs = sizeof(block_aq4s8);
 };
 
+template<> struct ggml_cuda_type_traits<GGML_TYPE_AQ2H> { static constexpr int qk = 128; static constexpr int qr = 1; static constexpr int qi = 4; static constexpr int bs = sizeof(block_aq2); };
+template<> struct ggml_cuda_type_traits<GGML_TYPE_AQ2S8H> { static constexpr int qk = 128; static constexpr int qr = 1; static constexpr int qi = 4; static constexpr int bs = sizeof(block_aq2s8); };
 template<>
 struct ggml_cuda_type_traits<GGML_TYPE_AQ5> {
     static constexpr int qk = 128;

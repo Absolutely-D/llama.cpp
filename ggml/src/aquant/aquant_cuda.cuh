@@ -73,16 +73,31 @@ __device__ __forceinline__ float aq_dev_decode_elem(int t, const uint8_t * raw, 
     }
 }
 
+__device__ __forceinline__ float aq_dev_decode_fwht128_elem(int base_t, const uint8_t * raw, int i) {
+    float acc = 0.0f;
+    for (int j = 0; j < 128; ++j) {
+        float sgn = (__popc(i & j) & 1) ? -1.0f : 1.0f;
+        acc += sgn * aq_dev_decode_elem(base_t, raw, j);
+    }
+    return acc * 0.08838834764831844f;
+}
+
+__device__ __forceinline__ float aq_dev_decode_any(int t, const uint8_t * raw, int i) {
+    if (t == AQ_TYPE_AQ2H)   return aq_dev_decode_fwht128_elem(AQ_TYPE_AQ2, raw, i);
+    if (t == AQ_TYPE_AQ2S8H) return aq_dev_decode_fwht128_elem(AQ_TYPE_AQ2S8, raw, i);
+    return aq_dev_decode_elem(t, raw, i);
+}
+
 __global__ static void k_aq_dequantize(int t, const uint8_t * __restrict__ src, float * __restrict__ dst, int64_t k) {
     int64_t idx = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= k) return;
     int qk = (t == AQ_TYPE_AQ4 || t == AQ_TYPE_AQ4S8) ? 32 : 128;
-    size_t ts = (t == AQ_TYPE_AQ1) ? 24 : (t == AQ_TYPE_AQ2) ? 38 : (t == AQ_TYPE_AQ2S8) ? 44 :
+    size_t ts = (t == AQ_TYPE_AQ1) ? 24 : (t == AQ_TYPE_AQ2) ? 38 : (t == AQ_TYPE_AQ2S8 || t == AQ_TYPE_AQ2S8H) ? 44 : (t == AQ_TYPE_AQ2H) ? 38 :
                 (t == AQ_TYPE_AQ3) ? 54 : (t == AQ_TYPE_AQ3S8) ? 58 : (t == AQ_TYPE_AQ4) ? 19 :
                 (t == AQ_TYPE_AQ4S8) ? 20 : 86;
     int64_t b = idx / qk;
     int i = (int)(idx % qk);
-    dst[idx] = aq_dev_decode_elem(t, src + b * ts, i);
+    dst[idx] = aq_dev_decode_any(t, src + b * ts, i);
 }
 
 // One warp (32 threads) per output row for fast GEMV (y = W * x)
@@ -91,7 +106,7 @@ __global__ static void k_aq_gemv_f32(int t, const uint8_t * __restrict__ w, cons
     int row = blockIdx.x;
     if (row >= nrows) return;
     int qk = (t == AQ_TYPE_AQ4 || t == AQ_TYPE_AQ4S8) ? 32 : 128;
-    size_t ts = (t == AQ_TYPE_AQ1) ? 24 : (t == AQ_TYPE_AQ2) ? 38 : (t == AQ_TYPE_AQ2S8) ? 44 :
+    size_t ts = (t == AQ_TYPE_AQ1) ? 24 : (t == AQ_TYPE_AQ2) ? 38 : (t == AQ_TYPE_AQ2S8 || t == AQ_TYPE_AQ2S8H) ? 44 : (t == AQ_TYPE_AQ2H) ? 38 :
                 (t == AQ_TYPE_AQ3) ? 54 : (t == AQ_TYPE_AQ3S8) ? 58 : (t == AQ_TYPE_AQ4) ? 19 :
                 (t == AQ_TYPE_AQ4S8) ? 20 : 86;
     int nb = ncols / qk;
@@ -100,7 +115,7 @@ __global__ static void k_aq_gemv_f32(int t, const uint8_t * __restrict__ w, cons
     for (int b = 0; b < nb; ++b) {
         const uint8_t * blk = row_ptr + (size_t)b * ts;
         for (int i = threadIdx.x; i < qk; i += blockDim.x) {
-            sum += aq_dev_decode_elem(t, blk, i) * x[b * qk + i];
+            sum += aq_dev_decode_any(t, blk, i) * x[b * qk + i];
         }
     }
     for (int offset = 16; offset > 0; offset >>= 1) {
