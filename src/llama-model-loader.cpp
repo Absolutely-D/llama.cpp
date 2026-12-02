@@ -41,9 +41,9 @@ const char * llama_ftype_name(llama_ftype ftype) {
         case LLAMA_FTYPE_MOSTLY_Q1_0:      name = LLAMA_FTYPE_PREFIX "Q1_0"; break;
         case LLAMA_FTYPE_MOSTLY_Q2_0:      name = LLAMA_FTYPE_PREFIX "Q2_0"; break;
         case LLAMA_FTYPE_MOSTLY_F8_E4M3:   name = LLAMA_FTYPE_PREFIX "F8_E4M3"; break;
-        case LLAMA_FTYPE_MOSTLY_AQ1       : name = LLAMA_FTYPE_PREFIX "AQ1 - 1.375 bpw AQuant 1-bit"; break;
+        case LLAMA_FTYPE_MOSTLY_AQ1       : name = LLAMA_FTYPE_PREFIX "AQ1 - 1.500 bpw AQuant 1-bit asymm"; break;
         case LLAMA_FTYPE_MOSTLY_AQ2       : name = LLAMA_FTYPE_PREFIX "AQ2 - 2.375 bpw AQuant 2-bit"; break;
-        case LLAMA_FTYPE_MOSTLY_AQ2S8     : name = LLAMA_FTYPE_PREFIX "AQ2S8 - 2.625 bpw AQuant 2-bit s8"; break;
+        case LLAMA_FTYPE_MOSTLY_AQ2S8     : name = LLAMA_FTYPE_PREFIX "AQ2S8 - 2.750 bpw AQuant 2-bit asymm"; break;
         case LLAMA_FTYPE_MOSTLY_AQ3       : name = LLAMA_FTYPE_PREFIX "AQ3 - 3.375 bpw AQuant 3-bit"; break;
         case LLAMA_FTYPE_MOSTLY_AQ3S8     : name = LLAMA_FTYPE_PREFIX "AQ3S8 - 3.625 bpw AQuant 3-bit s8"; break;
         case LLAMA_FTYPE_MOSTLY_AQ4       : name = LLAMA_FTYPE_PREFIX "AQ4 - 4.750 bpw AQuant 4-bit"; break;

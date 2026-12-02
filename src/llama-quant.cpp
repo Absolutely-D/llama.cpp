@@ -631,10 +631,16 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type 
             else {
                 if (ftype == LLAMA_FTYPE_MOSTLY_IQ1_S || ftype == LLAMA_FTYPE_MOSTLY_IQ1_M) { new_type = GGML_TYPE_IQ2_XXS; }
                 else if (ftype == LLAMA_FTYPE_MOSTLY_IQ2_S || ftype == LLAMA_FTYPE_MOSTLY_IQ2_M) { new_type = GGML_TYPE_IQ3_S; }
+                else if (ftype == LLAMA_FTYPE_MOSTLY_AQ1) { new_type = GGML_TYPE_AQ2S8; }
+                else if (ftype == LLAMA_FTYPE_MOSTLY_AQ2 || ftype == LLAMA_FTYPE_MOSTLY_AQ2S8) { new_type = GGML_TYPE_AQ3S8; }
+                else if (ftype == LLAMA_FTYPE_MOSTLY_AQ3) { new_type = GGML_TYPE_AQ4S8; }
             }
         }
     } else if (category_is_attn_v(category)) {
         if      (ftype == LLAMA_FTYPE_MOSTLY_Q2_K) { new_type = qs.model.hparams.n_gqa() >= 4 ? GGML_TYPE_Q4_K : GGML_TYPE_Q3_K; }
+        else if (ftype == LLAMA_FTYPE_MOSTLY_AQ1) { new_type = GGML_TYPE_AQ3S8; }
+        else if (ftype == LLAMA_FTYPE_MOSTLY_AQ2 || ftype == LLAMA_FTYPE_MOSTLY_AQ2S8) { new_type = qs.model.hparams.n_gqa() >= 4 ? GGML_TYPE_AQ4S8 : GGML_TYPE_AQ3S8; }
+        else if ((ftype == LLAMA_FTYPE_MOSTLY_AQ3 || ftype == LLAMA_FTYPE_MOSTLY_AQ3S8) && qs.model.hparams.n_gqa() >= 4) { new_type = GGML_TYPE_AQ4S8; }
         else if (ftype == LLAMA_FTYPE_MOSTLY_Q2_K_S && qs.model.hparams.n_gqa() >= 4) { new_type = GGML_TYPE_Q4_K; }
         else if (ftype == LLAMA_FTYPE_MOSTLY_IQ3_XXS) {
             new_type = qs.model.hparams.n_gqa() >= 4 ? GGML_TYPE_Q4_K : !qs.has_imatrix ? GGML_TYPE_IQ3_S : GGML_TYPE_IQ3_XXS;
@@ -667,13 +673,25 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type 
         }
         else if (ftype == LLAMA_FTYPE_MOSTLY_IQ3_XS) { new_type = GGML_TYPE_IQ3_XXS; }
         else if (ftype == LLAMA_FTYPE_MOSTLY_IQ3_XXS) { new_type = GGML_TYPE_IQ2_S; }
+        else if (ftype == LLAMA_FTYPE_MOSTLY_AQ1) { new_type = GGML_TYPE_AQ2S8; }
+        else if (ftype == LLAMA_FTYPE_MOSTLY_AQ2 || ftype == LLAMA_FTYPE_MOSTLY_AQ2S8) { new_type = GGML_TYPE_AQ3S8; }
     } else if (category == TENSOR_CATEGORY_ATTENTION_Q) {
         if (ftype == LLAMA_FTYPE_MOSTLY_IQ3_XS) { new_type = GGML_TYPE_IQ3_XXS; }
         else if (ftype == LLAMA_FTYPE_MOSTLY_IQ3_XXS) { new_type = GGML_TYPE_IQ2_S; }
+        else if (ftype == LLAMA_FTYPE_MOSTLY_AQ1) { new_type = GGML_TYPE_AQ2S8; }
+        else if (ftype == LLAMA_FTYPE_MOSTLY_AQ2 || ftype == LLAMA_FTYPE_MOSTLY_AQ2S8) { new_type = GGML_TYPE_AQ3S8; }
     } else if (category == TENSOR_CATEGORY_FFN_DOWN) {
         auto info = layer_info(qs.i_ffn_down, qs.n_ffn_down, name.c_str());
         int i_layer = info.first, n_layer = info.second;
         if (ftype == LLAMA_FTYPE_MOSTLY_Q2_K) { new_type = GGML_TYPE_Q3_K; }
+        else if (ftype == LLAMA_FTYPE_MOSTLY_AQ1) { new_type = GGML_TYPE_AQ2S8; }
+        else if (ftype == LLAMA_FTYPE_MOSTLY_AQ2 || ftype == LLAMA_FTYPE_MOSTLY_AQ2S8) {
+            if (name.find("_shexp.") != std::string::npos || i_layer < n_layer/8 || i_layer >= 7*n_layer/8) {
+                new_type = GGML_TYPE_AQ4S8;
+            } else {
+                new_type = GGML_TYPE_AQ3S8;
+            }
+        }
         else if (ftype == LLAMA_FTYPE_MOSTLY_Q2_K_S) { if (i_layer < n_layer/8) new_type = GGML_TYPE_Q4_K; }
         else if (ftype == LLAMA_FTYPE_MOSTLY_IQ3_XXS && !qs.has_imatrix) { new_type = i_layer < n_layer / 8 ? GGML_TYPE_Q4_K : GGML_TYPE_Q3_K; }
         else if (ftype == LLAMA_FTYPE_MOSTLY_Q3_K_M) {

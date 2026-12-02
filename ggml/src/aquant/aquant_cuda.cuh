@@ -26,7 +26,19 @@ __device__ __forceinline__ float aq_dev_decode_elem(int t, const uint8_t * raw, 
     memcpy(&dh, &d16, 2);
     float d = __half2float(dh);
 
-    int gsize = (t == AQ_TYPE_AQ2S8 || t == AQ_TYPE_AQ3S8 || t == AQ_TYPE_AQ4S8) ? 8 : 16;
+    if (t == AQ_TYPE_AQ2S8) {
+        uint16_t dm16 = (uint16_t)raw[2] | ((uint16_t)raw[3] << 8);
+        half dmh;
+        memcpy(&dmh, &dm16, 2);
+        float dmin = __half2float(dmh);
+        int g = i >> 4;
+        uint8_t scq = (raw[4 + (g >> 1)] >> ((g & 1) * 4)) & 0x0Fu;
+        uint8_t mnq = (raw[8 + (g >> 1)] >> ((g & 1) * 4)) & 0x0Fu;
+        int c = (raw[12 + (i >> 2)] >> ((i & 3) * 2)) & 3;
+        return d * AQ_DEV_SUB16[scq] * (float)c - dmin * ((float)mnq * (1.0f / 15.0f));
+    }
+
+    int gsize = (t == AQ_TYPE_AQ3S8 || t == AQ_TYPE_AQ4S8) ? 8 : 16;
     int qk    = (t == AQ_TYPE_AQ4 || t == AQ_TYPE_AQ4S8) ? 32 : 128;
     int ng    = qk / gsize;
     const uint8_t * sub = raw + 2;
@@ -37,7 +49,15 @@ __device__ __forceinline__ float aq_dev_decode_elem(int t, const uint8_t * raw, 
     float eff = d * AQ_DEV_SUB16[sq];
 
     if (t == AQ_TYPE_AQ1) {
-        return eff * AQ_DEV_BOOK_N1[(qs[i >> 3] >> (i & 7)) & 1];
+        uint16_t m16 = (uint16_t)raw[2] | ((uint16_t)raw[3] << 8);
+        half mh;
+        memcpy(&mh, &m16, 2);
+        float m = __half2float(mh);
+        const uint8_t * sub1 = raw + 4;
+        const uint8_t * qs1  = raw + 8;
+        int g1 = i >> 4;
+        uint8_t sq1 = (sub1[g1 >> 1] >> ((g1 & 1) * 4)) & 0x0Fu;
+        return m + (d * AQ_DEV_SUB16[sq1]) * AQ_DEV_BOOK_N1[(qs1[i >> 3] >> (i & 7)) & 1];
     } else if (t == AQ_TYPE_AQ2 || t == AQ_TYPE_AQ2S8) {
         return eff * AQ_DEV_BOOK_N2[(qs[i >> 2] >> ((i & 3) * 2)) & 3];
     } else if (t == AQ_TYPE_AQ3 || t == AQ_TYPE_AQ3S8) {
@@ -57,7 +77,7 @@ __global__ static void k_aq_dequantize(int t, const uint8_t * __restrict__ src, 
     int64_t idx = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= k) return;
     int qk = (t == AQ_TYPE_AQ4 || t == AQ_TYPE_AQ4S8) ? 32 : 128;
-    size_t ts = (t == AQ_TYPE_AQ1) ? 22 : (t == AQ_TYPE_AQ2) ? 38 : (t == AQ_TYPE_AQ2S8) ? 42 :
+    size_t ts = (t == AQ_TYPE_AQ1) ? 24 : (t == AQ_TYPE_AQ2) ? 38 : (t == AQ_TYPE_AQ2S8) ? 44 :
                 (t == AQ_TYPE_AQ3) ? 54 : (t == AQ_TYPE_AQ3S8) ? 58 : (t == AQ_TYPE_AQ4) ? 19 :
                 (t == AQ_TYPE_AQ4S8) ? 20 : 86;
     int64_t b = idx / qk;

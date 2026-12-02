@@ -1468,7 +1468,7 @@ static __device__ __forceinline__ float vec_dot_aq_q8_1(
 }
 static __device__ __forceinline__ float vec_dot_aq1_q8_1(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    return vec_dot_aq_q8_1<AQ_TYPE_AQ1, 22>(vbq, bq8_1, kbx, iqs);
+    return vec_dot_aq_q8_1<AQ_TYPE_AQ1, 24>(vbq, bq8_1, kbx, iqs);
 }
 static __device__ __forceinline__ float vec_dot_aq2_q8_1(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
@@ -1476,7 +1476,7 @@ static __device__ __forceinline__ float vec_dot_aq2_q8_1(
 }
 static __device__ __forceinline__ float vec_dot_aq2s8_q8_1(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    return vec_dot_aq_q8_1<AQ_TYPE_AQ2S8, 42>(vbq, bq8_1, kbx, iqs);
+    return vec_dot_aq_q8_1<AQ_TYPE_AQ2S8, 44>(vbq, bq8_1, kbx, iqs);
 }
 static __device__ __forceinline__ float vec_dot_aq3_q8_1(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {

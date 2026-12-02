@@ -459,9 +459,9 @@ static __device__ __forceinline__ void dequantize_aq_elem(const void * vx, const
     v.x = aq_dev_decode_elem(aq_type, raw, iqs);
     v.y = aq_dev_decode_elem(aq_type, raw, iqs + 1);
 }
-static __device__ __forceinline__ void dequantize_aq1(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ1, 22>(vx, ib, iqs, v); }
+static __device__ __forceinline__ void dequantize_aq1(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ1, 24>(vx, ib, iqs, v); }
 static __device__ __forceinline__ void dequantize_aq2(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ2, 38>(vx, ib, iqs, v); }
-static __device__ __forceinline__ void dequantize_aq2s8(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ2S8, 42>(vx, ib, iqs, v); }
+static __device__ __forceinline__ void dequantize_aq2s8(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ2S8, 44>(vx, ib, iqs, v); }
 static __device__ __forceinline__ void dequantize_aq3(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ3, 54>(vx, ib, iqs, v); }
 static __device__ __forceinline__ void dequantize_aq3s8(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ3S8, 58>(vx, ib, iqs, v); }
 static __device__ __forceinline__ void dequantize_aq4(const void * vx, const int64_t ib, const int iqs, float2 & v) { dequantize_aq_elem<AQ_TYPE_AQ4, 19>(vx, ib, iqs, v); }

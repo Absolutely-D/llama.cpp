@@ -34,9 +34,9 @@ struct quant_option {
 static const std::vector<quant_option> QUANT_OPTIONS = {
     { "Q1_0",     LLAMA_FTYPE_MOSTLY_Q1_0,     " 1.125 bpw quantization",           },
     { "Q2_0",     LLAMA_FTYPE_MOSTLY_Q2_0,     " 2.25 bpw quantization (group 64)",  },
-    { "AQ1",      LLAMA_FTYPE_MOSTLY_AQ1,       " 1.375 bpw AQuant 1-bit", },
+    { "AQ1",      LLAMA_FTYPE_MOSTLY_AQ1,       " 1.500 bpw AQuant 1-bit asymm", },
     { "AQ2",      LLAMA_FTYPE_MOSTLY_AQ2,       " 2.375 bpw AQuant 2-bit", },
-    { "AQ2S8",    LLAMA_FTYPE_MOSTLY_AQ2S8,     " 2.625 bpw AQuant 2-bit s8", },
+    { "AQ2S8",    LLAMA_FTYPE_MOSTLY_AQ2S8,     " 2.750 bpw AQuant 2-bit asymm", },
     { "AQ3",      LLAMA_FTYPE_MOSTLY_AQ3,       " 3.375 bpw AQuant 3-bit", },
     { "AQ3S8",    LLAMA_FTYPE_MOSTLY_AQ3S8,     " 3.625 bpw AQuant 3-bit s8", },
     { "AQ4",      LLAMA_FTYPE_MOSTLY_AQ4,       " 4.750 bpw AQuant 4-bit", },
