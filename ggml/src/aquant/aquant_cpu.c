@@ -664,12 +664,14 @@ static float aq_make_qkx3_quants(int n, int nmax, const float * x, const float *
     return scale;
 }
 
-static void aq_quantize_aq2s8_row(const float * x, void * dst, int64_t k, const float * imatrix) {
+static void aq_quantize_qkx3_row(int nbits, const float * x, void * dst, int64_t k, const float * imatrix) {
+    const int nmax = (1 << nbits) - 1;
+    const size_t ts = (nbits == 2) ? sizeof(block_aq2s8) : sizeof(block_aq3s8);
     int64_t nb = k / 128;
     for (int64_t b = 0; b < nb; ++b) {
         const float * xb = x + b * 128;
         const float * wb = imatrix ? (imatrix + b * 128) : NULL;
-        block_aq2s8 * out = (block_aq2s8 *)((uint8_t *)dst + (size_t)b * sizeof(block_aq2s8));
+        uint8_t * raw = (uint8_t *)dst + (size_t)b * ts;
 
         float sumx2 = 0.0f;
         for (int i = 0; i < 128; ++i) sumx2 += xb[i] * xb[i];
@@ -686,23 +688,20 @@ static void aq_quantize_aq2s8_row(const float * x, void * dst, int64_t k, const 
                 weights[idx] = w;
                 sw[g] += w;
             }
-            scales[g] = aq_make_qkx3_quants(16, 3, xb + g * 16, weights + g * 16, L + g * 16, &mins[g], -0.9f, 0.05f, 36);
+            scales[g] = aq_make_qkx3_quants(16, nmax, xb + g * 16, weights + g * 16, L + g * 16, &mins[g], -0.9f, 0.05f, 36);
         }
 
-        // Cross-group weighted fit for d and dmin (16 levels: AQ_SUB16 uses (q+1)/16, mins uses q/15)
-        float scales_adj[8];
-        for (int g = 0; g < 8; ++g) scales_adj[g] = scales[g];
-        float dm_raw = aq_make_qp_quants(8, 16, scales_adj, scq, sw);
-        float mm_raw = aq_make_qp_quants(8, 15, mins,       mnq, sw);
-        // Convert dm_raw * [0..16] -> df * [(q+1)/16]
-        uint16_t d16  = aq_fp32_to_fp16(dm_raw * 16.0f);
+        // Cross-group weighted fit for d and dmin (0..15 levels, q/15, matching Q2_K)
+        float dm_raw = aq_make_qp_quants(8, 15, scales, scq, sw);
+        float mm_raw = aq_make_qp_quants(8, 15, mins,   mnq, sw);
+        uint16_t d16  = aq_fp32_to_fp16(dm_raw * 15.0f);
         uint16_t dm16 = aq_fp32_to_fp16(mm_raw * 15.0f);
         float df  = aq_fp16_to_fp32(d16);
         float dmf = aq_fp16_to_fp32(dm16);
 
-        // AQuant exact-FP16-export neighbor polish on (scq[g], mnq[g]) + optimal code re-snap
+        // Exact-FP16-export neighbor polish on (scq[g], mnq[g]) + optimal code re-snap
         for (int g = 0; g < 8; ++g) {
-            int sq0 = (int)scq[g] - 1;
+            int sq0 = (int)scq[g];
             if (sq0 < 0) sq0 = 0; if (sq0 > 15) sq0 = 15;
             int mq0 = (int)mnq[g];
             if (mq0 < 0) mq0 = 0; if (mq0 > 15) mq0 = 15;
@@ -711,14 +710,14 @@ static void aq_quantize_aq2s8_row(const float * x, void * dst, int64_t k, const 
             double best_gerr = 1e300;
             int bsq = sq0, bmq = mq0;
             for (int sqi = slo; sqi <= shi; ++sqi) {
-                float es = df * AQ_SUB16[sqi];
+                float es = df * ((float)sqi * (1.0f / 15.0f));
                 for (int mqi = mlo; mqi <= mhi; ++mqi) {
                     float em = dmf * ((float)mqi * (1.0f / 15.0f));
                     double gerr = 0.0;
                     for (int j = 0; j < 16; ++j) {
                         int idx = g * 16 + j;
                         int c = (es > 0.0f) ? (int)lrintf((xb[idx] + em) / es) : 0;
-                        if (c < 0) c = 0; if (c > 3) c = 3;
+                        if (c < 0) c = 0; if (c > nmax) c = nmax;
                         float diff = xb[idx] - (es * (float)c - em);
                         gerr += (double)weights[idx] * (double)diff * (double)diff;
                     }
@@ -727,25 +726,38 @@ static void aq_quantize_aq2s8_row(const float * x, void * dst, int64_t k, const 
             }
             scq[g] = (uint8_t)bsq;
             mnq[g] = (uint8_t)bmq;
-            float es = df * AQ_SUB16[bsq];
+            float es = df * ((float)bsq * (1.0f / 15.0f));
             float em = dmf * ((float)bmq * (1.0f / 15.0f));
             for (int j = 0; j < 16; ++j) {
                 int idx = g * 16 + j;
                 int c = (es > 0.0f) ? (int)lrintf((xb[idx] + em) / es) : 0;
-                if (c < 0) c = 0; if (c > 3) c = 3;
+                if (c < 0) c = 0; if (c > nmax) c = nmax;
                 L[idx] = (uint8_t)c;
             }
         }
 
-        out->d = d16;
-        out->dmin = dm16;
+        memcpy(raw, &d16, 2);
+        memcpy(raw + 2, &dm16, 2);
+        uint8_t * scs = raw + 4;
+        uint8_t * mns = raw + 8;
+        uint8_t * qs  = raw + 12;
         for (int g = 0; g < 4; ++g) {
-            out->scales[g] = (uint8_t)(scq[2*g] | (scq[2*g+1] << 4));
-            out->mins[g]   = (uint8_t)(mnq[2*g] | (mnq[2*g+1] << 4));
+            scs[g] = (uint8_t)(scq[2 * g] | (scq[2 * g + 1] << 4));
+            mns[g] = (uint8_t)(mnq[2 * g] | (mnq[2 * g + 1] << 4));
         }
-        memset(out->qs, 0, 32);
-        for (int i = 0; i < 128; ++i) {
-            out->qs[i >> 2] |= (uint8_t)((L[i] & 3) << ((i & 3) * 2));
+        if (nbits == 2) {
+            memset(qs, 0, 32);
+            for (int i = 0; i < 128; ++i) {
+                qs[i >> 2] |= (uint8_t)((L[i] & 3) << ((i & 3) * 2));
+            }
+        } else {
+            memset(qs, 0, 48);
+            uint8_t * hi = qs + 32;
+            for (int i = 0; i < 128; ++i) {
+                int c = L[i];
+                qs[i >> 2] |= (uint8_t)((c & 3) << ((i & 3) * 2));
+                if (c & 4) hi[i >> 3] |= (uint8_t)(1u << (i & 7));
+            }
         }
     }
 }
@@ -796,7 +808,8 @@ void aq_quantize_row_imatrix(enum aq_type t, const float * x, void * dst, int64_
     }
     if (t == AQ_TYPE_AQ2T) { aq_quantize_aq2t_row(x, dst, k, imatrix); return; }
     if (t == AQ_TYPE_AQ1) { aq_quantize_aq1_row(x, dst, k, imatrix); return; }
-    if (t == AQ_TYPE_AQ2S8) { aq_quantize_aq2s8_row(x, dst, k, imatrix); return; }
+    if (t == AQ_TYPE_AQ2S8) { aq_quantize_qkx3_row(2, x, dst, k, imatrix); return; }
+    if (t == AQ_TYPE_AQ3S8) { aq_quantize_qkx3_row(3, x, dst, k, imatrix); return; }
     int qk = aq_block_size(t);
     int gsize = (t == AQ_TYPE_AQ2S8 || t == AQ_TYPE_AQ3S8 || t == AQ_TYPE_AQ4S8) ? 8 : 16;
     int ng = qk / gsize;
@@ -1165,11 +1178,29 @@ void aq_dequantize_row(enum aq_type t, const void * src, float * y, int64_t k) {
             for (int g = 0; g < 8; ++g) {
                 uint8_t sq = (bx->scales[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
                 uint8_t mq = (bx->mins[g >> 1]   >> ((g & 1) * 4)) & 0x0Fu;
-                float es = d0 * AQ_SUB16[sq];
+                float es = d0  * ((float)sq * (1.0f / 15.0f));
                 float em = dm0 * ((float)mq * (1.0f / 15.0f));
                 for (int j = 0; j < 16; ++j) {
                     int i = g * 16 + j;
                     int c = (bx->qs[i >> 2] >> ((i & 3) * 2)) & 3;
+                    yb[i] = es * (float)c - em;
+                }
+            }
+        } else if (t == AQ_TYPE_AQ3S8) {
+            const block_aq3s8 * bx = (const block_aq3s8 *)raw;
+            float d0 = aq_fp16_to_fp32(bx->d);
+            float dm0 = aq_fp16_to_fp32(bx->dmin);
+            const uint8_t * hi = bx->qs + 32;
+            for (int g = 0; g < 8; ++g) {
+                uint8_t sq = (bx->scales[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+                uint8_t mq = (bx->mins[g >> 1]   >> ((g & 1) * 4)) & 0x0Fu;
+                float es = d0  * ((float)sq * (1.0f / 15.0f));
+                float em = dm0 * ((float)mq * (1.0f / 15.0f));
+                for (int j = 0; j < 16; ++j) {
+                    int i = g * 16 + j;
+                    int lo2 = (bx->qs[i >> 2] >> ((i & 3) * 2)) & 3;
+                    int hb  = (hi[i >> 3] >> (i & 7)) & 1;
+                    int c = lo2 | (hb << 2);
                     yb[i] = es * (float)c - em;
                 }
             }
@@ -1357,7 +1388,7 @@ void aq_vec_dot_q8_0(enum aq_type t, int n, float * s, const void * vx, const vo
             for (int g = 0; g < 8; ++g) {
                 uint8_t sq = (bx->scales[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
                 uint8_t mq = (bx->mins[g >> 1]   >> ((g & 1) * 4)) & 0x0Fu;
-                float es = d0 * AQ_SUB16[sq];
+                float es = d0 * ((float)sq * (1.0f / 15.0f));
                 float em = dm0 * ((float)mq * (1.0f / 15.0f));
                 int q8_idx = g >> 1;
                 const int8_t * q8 = yq0[q8_idx].qs + ((g & 1) * 16);
@@ -1407,7 +1438,41 @@ void aq_vec_dot_q8_0(enum aq_type t, int n, float * s, const void * vx, const vo
         return;
     }
 
-    if (t == AQ_TYPE_AQ3 || t == AQ_TYPE_AQ3S8) {
+    if (t == AQ_TYPE_AQ3S8) {
+        for (int b = 0; b < nb; ++b) {
+            const block_aq3s8 * bx = (const block_aq3s8 *)(px + (size_t)b * sizeof(block_aq3s8));
+            float d0 = aq_fp16_to_fp32(bx->d);
+            float dm0 = aq_fp16_to_fp32(bx->dmin);
+            const uint8_t * hi = bx->qs + 32;
+            const aq_block_q8_0 * yq0 = &y[b * 4];
+            float dy[4] = {
+                aq_fp16_to_fp32(yq0[0].d), aq_fp16_to_fp32(yq0[1].d),
+                aq_fp16_to_fp32(yq0[2].d), aq_fp16_to_fp32(yq0[3].d),
+            };
+            for (int g = 0; g < 8; ++g) {
+                uint8_t sq = (bx->scales[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+                uint8_t mq = (bx->mins[g >> 1]   >> ((g & 1) * 4)) & 0x0Fu;
+                float es = d0  * ((float)sq * (1.0f / 15.0f));
+                float em = dm0 * ((float)mq * (1.0f / 15.0f));
+                int q8_idx = g >> 1;
+                const int8_t * q8 = yq0[q8_idx].qs + ((g & 1) * 16);
+                int sum_cq = 0, sum_q = 0;
+                for (int j = 0; j < 16; ++j) {
+                    int idx = g * 16 + j;
+                    int lo2 = (bx->qs[idx >> 2] >> ((idx & 3) * 2)) & 3;
+                    int hb  = (hi[idx >> 3] >> (idx & 7)) & 1;
+                    int c = lo2 | (hb << 2);
+                    int yv = q8[j];
+                    sum_cq += c * yv;
+                    sum_q  += yv;
+                }
+                sum += dy[q8_idx] * (es * (float)sum_cq - em * (float)sum_q);
+            }
+        }
+        *s = sum;
+        return;
+    }
+    if (t == AQ_TYPE_AQ3) {
         for (int b = 0; b < nb; ++b) {
             const uint8_t * raw = px + (size_t)b * ts;
             uint16_t d16; memcpy(&d16, raw, 2);

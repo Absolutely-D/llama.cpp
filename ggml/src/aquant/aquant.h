@@ -50,7 +50,7 @@ typedef struct {
 typedef struct {
     uint16_t d;         // fp16 super-scale
     uint16_t dmin;      // fp16 super-min
-    uint8_t  scales[4]; // 8 x 4-bit SUB16 nibbles (1 per 16 weights)
+    uint8_t  scales[4]; // 8 x 4-bit scale nibbles (1 per 16 weights, q/15)
     uint8_t  mins[4];   // 8 x 4-bit zero-min nibbles (1 per 16 weights, q/15)
     uint8_t  qs[32];    // 128 x 2-bit unsigned codes {0,1,2,3}
 } block_aq2s8;
@@ -62,9 +62,11 @@ typedef struct {
 } block_aq3;
 
 typedef struct {
-    uint16_t d;
-    uint8_t  sub[8];
-    uint8_t  qs[48];
+    uint16_t d;         // fp16 super-scale
+    uint16_t dmin;      // fp16 super-min
+    uint8_t  scales[4]; // 8 x 4-bit scale nibbles (1 per 16 weights, q/15)
+    uint8_t  mins[4];   // 8 x 4-bit zero-min nibbles (1 per 16 weights, q/15)
+    uint8_t  qs[48];    // 128 x 3-bit unsigned codes {0..7} (32 B low-2 + 16 B high-1)
 } block_aq3s8;
 
 typedef struct {
