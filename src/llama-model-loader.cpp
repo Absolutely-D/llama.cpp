@@ -51,6 +51,7 @@ const char * llama_ftype_name(llama_ftype ftype) {
         case LLAMA_FTYPE_MOSTLY_AQ5       : name = LLAMA_FTYPE_PREFIX "AQ5 - 5.375 bpw AQuant 5-bit"; break;
         case LLAMA_FTYPE_MOSTLY_AQ2H      : name = LLAMA_FTYPE_PREFIX "AQ2H - 2.375 bpw AQuant 2-bit FWHT"; break;
         case LLAMA_FTYPE_MOSTLY_AQ2S8H    : name = LLAMA_FTYPE_PREFIX "AQ2S8H - 2.750 bpw AQuant 2-bit asymm FWHT"; break;
+        case LLAMA_FTYPE_MOSTLY_AQ2T      : name = LLAMA_FTYPE_PREFIX "AQ2T - 2.375 bpw AQuant 2-bit 8-state TCQ+FWHT"; break;
         case LLAMA_FTYPE_MOSTLY_Q4_0:      name = LLAMA_FTYPE_PREFIX "Q4_0"; break;
         case LLAMA_FTYPE_MOSTLY_Q4_1:      name = LLAMA_FTYPE_PREFIX "Q4_1"; break;
         case LLAMA_FTYPE_MOSTLY_Q5_0:      name = LLAMA_FTYPE_PREFIX "Q5_0"; break;
@@ -887,6 +888,7 @@ llama_model_loader::llama_model_loader(
             case GGML_TYPE_AQ5     : ftype = LLAMA_FTYPE_MOSTLY_AQ5; break;
             case GGML_TYPE_AQ2H    : ftype = LLAMA_FTYPE_MOSTLY_AQ2H; break;
             case GGML_TYPE_AQ2S8H  : ftype = LLAMA_FTYPE_MOSTLY_AQ2S8H; break;
+            case GGML_TYPE_AQ2T    : ftype = LLAMA_FTYPE_MOSTLY_AQ2T; break;
             default:
                 {
                     LLAMA_LOG_WARN("%s: unknown type %s\n", __func__, ggml_type_name(type_max));

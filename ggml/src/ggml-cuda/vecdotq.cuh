@@ -121,6 +121,7 @@ static __device__ __forceinline__ uint32_t unpack_ksigns(const uint8_t v) {
 #define VDR_AQ5_Q8_1_MMVQ 1
 #define VDR_AQ2H_Q8_1_MMVQ 1
 #define VDR_AQ2S8H_Q8_1_MMVQ 1
+#define VDR_AQ2T_Q8_1_MMVQ 1
   // Process one 32-element chunk at a time for parallelism
 #define VDR_Q2_0_Q8_1_MMQ  2  // Q2_0 group 64: 128 bits (4 ints) per block, 2 32-element chunks
 
@@ -1508,5 +1509,10 @@ static __device__ __forceinline__ float vec_dot_aq2h_q8_1(const void * __restric
 static __device__ __forceinline__ float vec_dot_aq2s8h_q8_1(const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
     const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 44; const block_q8_1 * c = bq8_1 + iqs; float sumf = 0.0f;
     for (int j = 0; j < 32; ++j) sumf += aq_dev_decode_any(AQ_TYPE_AQ2S8H, raw, iqs * 32 + j) * (float)c->qs[j];
+    return sumf * __low2float(c->ds);
+}
+static __device__ __forceinline__ float vec_dot_aq2t_q8_1(const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 38; const block_q8_1 * c = bq8_1 + iqs; float sumf = 0.0f;
+    for (int j = 0; j < 32; ++j) sumf += aq_dev_decode_any(AQ_TYPE_AQ2T, raw, iqs * 32 + j) * (float)c->qs[j];
     return sumf * __low2float(c->ds);
 }

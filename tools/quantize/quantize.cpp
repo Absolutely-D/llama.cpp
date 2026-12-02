@@ -44,6 +44,7 @@ static const std::vector<quant_option> QUANT_OPTIONS = {
     { "AQ5",      LLAMA_FTYPE_MOSTLY_AQ5,       " 5.375 bpw AQuant 5-bit", },
     { "AQ2H",     LLAMA_FTYPE_MOSTLY_AQ2H,      " 2.375 bpw AQuant 2-bit FWHT", },
     { "AQ2S8H",   LLAMA_FTYPE_MOSTLY_AQ2S8H,    " 2.750 bpw AQuant 2-bit asymm FWHT", },
+    { "AQ2T",     LLAMA_FTYPE_MOSTLY_AQ2T,      " 2.375 bpw AQuant 2-bit 8-state TCQ+FWHT", },
     { "Q4_0",     LLAMA_FTYPE_MOSTLY_Q4_0,     " 4.34G, +0.4685 ppl @ Llama-3-8B",  },
     { "Q4_1",     LLAMA_FTYPE_MOSTLY_Q4_1,     " 4.78G, +0.4511 ppl @ Llama-3-8B",  },
     { "MXFP4_MOE",LLAMA_FTYPE_MOSTLY_MXFP4_MOE," MXFP4 MoE",  },

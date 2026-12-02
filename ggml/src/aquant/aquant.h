@@ -29,7 +29,8 @@ enum aq_type {
     AQ_TYPE_AQ5    = 7, // 5-bit uniform, QK=128, SUB16 per 16 (86 B/blk -> 5.375 bpw)
     AQ_TYPE_AQ2H   = 8, // 2-bit N2 + FWHT-128 (38 B/blk -> 2.375 bpw)
     AQ_TYPE_AQ2S8H = 9, // 2-bit asymm + FWHT-128 (44 B/blk -> 2.750 bpw)
-    AQ_TYPE_COUNT  = 10,
+    AQ_TYPE_AQ2T   = 10,// 2-bit 8-state TCQ + FWHT-128 (38 B/blk -> 2.375 bpw)
+    AQ_TYPE_COUNT  = 11,
 };
 
 #pragma pack(push, 1)

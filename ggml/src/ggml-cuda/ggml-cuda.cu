@@ -6527,6 +6527,7 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                     case GGML_TYPE_AQ5:
                     case GGML_TYPE_AQ2H:
                     case GGML_TYPE_AQ2S8H:
+                    case GGML_TYPE_AQ2T:
                     case GGML_TYPE_Q4_0:
                     case GGML_TYPE_Q4_1:
                     case GGML_TYPE_Q5_0:
@@ -6577,6 +6578,7 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                     case GGML_TYPE_AQ5:
                     case GGML_TYPE_AQ2H:
                     case GGML_TYPE_AQ2S8H:
+                    case GGML_TYPE_AQ2T:
                     case GGML_TYPE_Q4_0:
                     case GGML_TYPE_Q4_1:
                     case GGML_TYPE_Q5_0:

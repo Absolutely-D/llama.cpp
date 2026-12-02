@@ -11,6 +11,8 @@
 
 #include "../aquant/aquant.h"
 // AQuant CPU wrappers
+static void quantize_row_aq2t(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ2T, x, y, k); }
+static void ggml_vec_dot_aq2t_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) { (void)bs;(void)bx;(void)by;(void)nrc; aq_vec_dot_q8_0(AQ_TYPE_AQ2T, n, s, vx, vy); }
 static void quantize_row_aq2h(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ2H, x, y, k); }
 static void ggml_vec_dot_aq2h_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) { (void)bs;(void)bx;(void)by;(void)nrc; aq_vec_dot_q8_0(AQ_TYPE_AQ2H, n, s, vx, vy); }
 static void quantize_row_aq2s8h(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ2S8H, x, y, k); }
@@ -424,6 +426,7 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
     },
     [GGML_TYPE_AQ2H] = { .from_float = quantize_row_aq2h, .vec_dot = ggml_vec_dot_aq2h_q8_0, .vec_dot_type = GGML_TYPE_Q8_0, .nrows = 1 },
     [GGML_TYPE_AQ2S8H] = { .from_float = quantize_row_aq2s8h, .vec_dot = ggml_vec_dot_aq2s8h_q8_0, .vec_dot_type = GGML_TYPE_Q8_0, .nrows = 1 },
+    [GGML_TYPE_AQ2T] = { .from_float = quantize_row_aq2t, .vec_dot = ggml_vec_dot_aq2t_q8_0, .vec_dot_type = GGML_TYPE_Q8_0, .nrows = 1 },
     [GGML_TYPE_AQ5] = {
         .from_float               = quantize_row_aq5,
         .vec_dot                  = ggml_vec_dot_aq5_q8_0,

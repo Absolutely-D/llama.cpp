@@ -126,7 +126,8 @@ size_t aq_type_size(enum aq_type t) {
     switch (t) {
         case AQ_TYPE_AQ1:   return sizeof(block_aq1);
         case AQ_TYPE_AQ2:
-        case AQ_TYPE_AQ2H:  return sizeof(block_aq2);
+        case AQ_TYPE_AQ2H:
+        case AQ_TYPE_AQ2T:  return sizeof(block_aq2);
         case AQ_TYPE_AQ2S8:
         case AQ_TYPE_AQ2S8H: return sizeof(block_aq2s8);
         case AQ_TYPE_AQ3:   return sizeof(block_aq3);
@@ -145,6 +146,7 @@ const char * aq_type_name(enum aq_type t) {
         case AQ_TYPE_AQ2H:   return "aq2h";
         case AQ_TYPE_AQ2S8:  return "aq2s8";
         case AQ_TYPE_AQ2S8H: return "aq2s8h";
+        case AQ_TYPE_AQ2T:   return "aq2t";
         case AQ_TYPE_AQ3:   return "aq3";
         case AQ_TYPE_AQ3S8: return "aq3s8";
         case AQ_TYPE_AQ4:   return "aq4";
@@ -221,6 +223,166 @@ static double aq_fit_and_eval(
 }
 
 // JointQ-style clip-optimize + best-response +-1 local search + GSQ exact-FP16-export accept guard
+
+static inline int aq_tcq_coset(int state, int b0) {
+    return ((state & 1) << 1) | (((state >> 1) ^ (state >> 2) ^ b0) & 1);
+}
+
+static void aq_quantize_aq2t_row(const float * x, void * dst, int64_t k) {
+    int64_t nb = k / 128;
+    static const float CLIPS[3] = { 1.0f, 0.90f, 0.80f };
+    for (int64_t b = 0; b < nb; ++b) {
+        float rot[128];
+        memcpy(rot, x + b * 128, 128 * sizeof(float));
+        aq_fwht_128(rot);
+
+        block_aq2 * out = (block_aq2 *)((uint8_t *)dst + (size_t)b * sizeof(block_aq2));
+
+        float base_scale[8];
+        for (int g = 0; g < 8; ++g) {
+            float amax = 0.0f;
+            for (int j = 0; j < 16; ++j) {
+                float a = fabsf(rot[g * 16 + j]);
+                if (a > amax) amax = a;
+            }
+            base_scale[g] = amax;
+        }
+
+        double best_err = 1e300;
+        uint16_t best_d16 = 0;
+        uint8_t best_sq[8];
+        uint8_t best_codes[128];
+        memset(best_sq, 0, sizeof(best_sq));
+        memset(best_codes, 0, sizeof(best_codes));
+
+        for (int ci = 0; ci < 3; ++ci) {
+            float clip = CLIPS[ci];
+            float d = 0.0f;
+            for (int g = 0; g < 8; ++g) {
+                float sg = base_scale[g] * clip;
+                if (sg > d) d = sg;
+            }
+            uint16_t d16 = aq_fp32_to_fp16(d);
+            float df = aq_fp16_to_fp32(d16);
+            uint8_t sq[8];
+            float eff[8];
+            for (int g = 0; g < 8; ++g) {
+                int q = (df > 0.0f) ? ((int)lrintf(((base_scale[g] * clip) / df) * 16.0f) - 1) : 0;
+                if (q < 0) q = 0; if (q > 15) q = 15;
+                sq[g] = (uint8_t)q;
+                eff[g] = df * AQ_SUB16[q];
+            }
+
+            double cost[8];
+            for (int st = 0; st < 8; ++st) cost[st] = (st == 0) ? 0.0 : 1e300;
+            uint8_t prev_st[128][8];
+            uint8_t prev_code[128][8];
+
+            for (int i = 0; i < 128; ++i) {
+                float e = eff[i >> 4];
+                float w = rot[i];
+                double ncost[8];
+                for (int st = 0; st < 8; ++st) ncost[st] = 1e300;
+
+                double c_err[4];
+                int c_b1[4];
+                for (int coset = 0; coset < 4; ++coset) {
+                    double be = 1e300;
+                    int bb1 = 0;
+                    for (int b1 = 0; b1 < 2; ++b1) {
+                        float diff = w - e * AQ_BOOK_N3[coset + b1 * 4];
+                        double err = (double)diff * (double)diff;
+                        if (err < be) { be = err; bb1 = b1; }
+                    }
+                    c_err[coset] = be;
+                    c_b1[coset] = bb1;
+                }
+
+                for (int st = 0; st < 8; ++st) {
+                    if (cost[st] >= 1e299) continue;
+                    for (int b0 = 0; b0 < 2; ++b0) {
+                        int coset = aq_tcq_coset(st, b0);
+                        int nst = ((st << 1) | b0) & 7;
+                        double cand = cost[st] + c_err[coset];
+                        if (cand < ncost[nst]) {
+                            ncost[nst] = cand;
+                            prev_st[i][nst] = (uint8_t)st;
+                            prev_code[i][nst] = (uint8_t)((c_b1[coset] << 1) | b0);
+                        }
+                    }
+                }
+                for (int st = 0; st < 8; ++st) cost[st] = ncost[st];
+            }
+
+            int best_st = 0;
+            for (int st = 1; st < 8; ++st) {
+                if (cost[st] < cost[best_st]) best_st = st;
+            }
+            uint8_t codes[128];
+            int cur = best_st;
+            for (int i = 127; i >= 0; --i) {
+                codes[i] = prev_code[i][cur];
+                cur = prev_st[i][cur];
+            }
+
+            float opt_scale[8];
+            int st_fwd = 0;
+            for (int g = 0; g < 8; ++g) {
+                double num = 0.0, den = 0.0;
+                for (int j = 0; j < 16; ++j) {
+                    int idx = g * 16 + j;
+                    int code = codes[idx];
+                    int b0 = code & 1;
+                    int b1 = code >> 1;
+                    int coset = aq_tcq_coset(st_fwd, b0);
+                    float qv = AQ_BOOK_N3[coset + b1 * 4];
+                    st_fwd = ((st_fwd << 1) | b0) & 7;
+                    num += (double)rot[idx] * (double)qv;
+                    den += (double)qv * (double)qv;
+                }
+                opt_scale[g] = (den > 1e-12 && num > 0.0) ? (float)(num / den) : eff[g];
+            }
+            float d_refit = 0.0f;
+            for (int g = 0; g < 8; ++g) if (opt_scale[g] > d_refit) d_refit = opt_scale[g];
+            uint16_t d16_r = aq_fp32_to_fp16(d_refit);
+            float df_r = aq_fp16_to_fp32(d16_r);
+            uint8_t sq_r[8];
+            double err_r = 0.0;
+            st_fwd = 0;
+            for (int g = 0; g < 8; ++g) {
+                int q0 = (df_r > 0.0f) ? ((int)lrintf((opt_scale[g] / df_r) * 16.0f) - 1) : 0;
+                if (q0 < 0) q0 = 0; if (q0 > 15) q0 = 15;
+                sq_r[g] = (uint8_t)q0;
+                float e = df_r * AQ_SUB16[q0];
+                for (int j = 0; j < 16; ++j) {
+                    int idx = g * 16 + j;
+                    int code = codes[idx];
+                    int b0 = code & 1;
+                    int b1 = code >> 1;
+                    int coset = aq_tcq_coset(st_fwd, b0);
+                    float qv = AQ_BOOK_N3[coset + b1 * 4];
+                    st_fwd = ((st_fwd << 1) | b0) & 7;
+                    float diff = rot[idx] - e * qv;
+                    err_r += (double)diff * (double)diff;
+                }
+            }
+
+            if (err_r < best_err) {
+                best_err = err_r;
+                best_d16 = d16_r;
+                memcpy(best_sq, sq_r, 8);
+                memcpy(best_codes, codes, 128);
+            }
+        }
+
+        out->d = best_d16;
+        memset(out->sub, 0, 4);
+        for (int g = 0; g < 8; ++g) out->sub[g >> 1] |= (uint8_t)(best_sq[g] << ((g & 1) * 4));
+        memset(out->qs, 0, 32);
+        for (int i = 0; i < 128; ++i) out->qs[i >> 2] |= (uint8_t)((best_codes[i] & 3) << ((i & 3) * 2));
+    }
+}
+
 static void aq_quantize_aq1_row(const float * x, void * dst, int64_t k, const float * imatrix) {
     int64_t nb = k / 128;
     for (int64_t b = 0; b < nb; ++b) {
@@ -489,6 +651,7 @@ void aq_quantize_row_imatrix(enum aq_type t, const float * x, void * dst, int64_
         }
         return;
     }
+    if (t == AQ_TYPE_AQ2T) { (void)imatrix; aq_quantize_aq2t_row(x, dst, k); return; }
     if (t == AQ_TYPE_AQ1) { aq_quantize_aq1_row(x, dst, k, imatrix); return; }
     if (t == AQ_TYPE_AQ2S8) { aq_quantize_aq2s8_row(x, dst, k, imatrix); return; }
     int qk = aq_block_size(t);
@@ -775,6 +938,31 @@ void aq_quantize_row(enum aq_type t, const float * x, void * dst, int64_t k) {
 }
 
 void aq_dequantize_row(enum aq_type t, const void * src, float * y, int64_t k) {
+    if (t == AQ_TYPE_AQ2T) {
+        int64_t nb_t = k / 128;
+        for (int64_t b = 0; b < nb_t; ++b) {
+            const block_aq2 * bx = (const block_aq2 *)((const uint8_t *)src + (size_t)b * sizeof(block_aq2));
+            float * yb = y + b * 128;
+            float d0 = aq_fp16_to_fp32(bx->d);
+            int st = 0;
+            for (int g = 0; g < 8; ++g) {
+                uint8_t sq = (bx->sub[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+                float e = d0 * AQ_SUB16[sq];
+                for (int j = 0; j < 16; ++j) {
+                    int idx = g * 16 + j;
+                    int code = (bx->qs[idx >> 2] >> ((idx & 3) * 2)) & 3;
+                    int b0 = code & 1;
+                    int b1 = code >> 1;
+                    int coset = aq_tcq_coset(st, b0);
+                    yb[idx] = e * AQ_BOOK_N3[coset + b1 * 4];
+                    st = ((st << 1) | b0) & 7;
+                }
+            }
+            aq_fwht_128(yb);
+        }
+        return;
+    }
+
     if (t == AQ_TYPE_AQ2H || t == AQ_TYPE_AQ2S8H) {
         enum aq_type base_t = (t == AQ_TYPE_AQ2H) ? AQ_TYPE_AQ2 : AQ_TYPE_AQ2S8;
         aq_dequantize_row(base_t, src, y, k);
@@ -897,6 +1085,42 @@ void aq_quantize_q8_0(const float * x, aq_block_q8_0 * dst, int64_t k) {
 }
 
 void aq_vec_dot_q8_0(enum aq_type t, int n, float * s, const void * vx, const void * vy) {
+    if (t == AQ_TYPE_AQ2T) {
+        int nb_t = n / 128;
+        const aq_block_q8_0 * yq = (const aq_block_q8_0 *)vy;
+        const uint8_t * px = (const uint8_t *)vx;
+        double total = 0.0;
+        float wrot[128], xrot[128];
+        for (int b = 0; b < nb_t; ++b) {
+            const block_aq2 * bx = (const block_aq2 *)(px + (size_t)b * sizeof(block_aq2));
+            float d0 = aq_fp16_to_fp32(bx->d);
+            int st = 0;
+            for (int g = 0; g < 8; ++g) {
+                uint8_t sq = (bx->sub[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+                float e = d0 * AQ_SUB16[sq];
+                for (int j = 0; j < 16; ++j) {
+                    int idx = g * 16 + j;
+                    int code = (bx->qs[idx >> 2] >> ((idx & 3) * 2)) & 3;
+                    int b0 = code & 1;
+                    int coset = aq_tcq_coset(st, b0);
+                    wrot[idx] = e * AQ_BOOK_N3[coset + (code >> 1) * 4];
+                    st = ((st << 1) | b0) & 7;
+                }
+            }
+            for (int q = 0; q < 4; ++q) {
+                const aq_block_q8_0 * yqb = &yq[b * 4 + q];
+                float dy = aq_fp16_to_fp32(yqb->d);
+                for (int j = 0; j < 32; ++j) xrot[q * 32 + j] = dy * (float)yqb->qs[j];
+            }
+            aq_fwht_128(xrot);
+            double bsum = 0.0;
+            for (int i = 0; i < 128; ++i) bsum += (double)wrot[i] * (double)xrot[i];
+            total += bsum;
+        }
+        *s = (float)total;
+        return;
+    }
+
     if (t == AQ_TYPE_AQ2H || t == AQ_TYPE_AQ2S8H) {
         enum aq_type base_t = (t == AQ_TYPE_AQ2H) ? AQ_TYPE_AQ2 : AQ_TYPE_AQ2S8;
         size_t ts_h = aq_type_size(base_t);
