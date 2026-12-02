@@ -58,8 +58,22 @@ __device__ __forceinline__ float aq_dev_decode_elem(int t, const uint8_t * raw, 
         int g1 = i >> 4;
         uint8_t sq1 = (sub1[g1 >> 1] >> ((g1 & 1) * 4)) & 0x0Fu;
         return m + (d * AQ_DEV_SUB16[sq1]) * AQ_DEV_BOOK_N1[(qs1[i >> 3] >> (i & 7)) & 1];
-    } else if (t == AQ_TYPE_AQ2 || t == AQ_TYPE_AQ2S8) {
+    } else if (t == AQ_TYPE_AQ2) {
         return eff * AQ_DEV_BOOK_N2[(qs[i >> 2] >> ((i & 3) * 2)) & 3];
+    } else if (t == AQ_TYPE_AQ2S8) {
+        uint16_t dm16 = (uint16_t)raw[2] | ((uint16_t)raw[3] << 8);
+        half dmh; memcpy(&dmh, &dm16, 2);
+        float dm = __half2float(dmh);
+        const uint8_t * scs = raw + 4;
+        const uint8_t * mns = raw + 8;
+        const uint8_t * qs2 = raw + 12;
+        int g2 = i >> 4;
+        uint8_t sq2 = (scs[g2 >> 1] >> ((g2 & 1) * 4)) & 0x0Fu;
+        uint8_t mq2 = (mns[g2 >> 1] >> ((g2 & 1) * 4)) & 0x0Fu;
+        float es = d * AQ_DEV_SUB16[sq2];
+        float em = dm * ((float)mq2 * (1.0f / 15.0f));
+        int c2 = (qs2[i >> 2] >> ((i & 3) * 2)) & 3;
+        return es * (float)c2 - em;
     } else if (t == AQ_TYPE_AQ3 || t == AQ_TYPE_AQ3S8) {
         int lo = (qs[i >> 2] >> ((i & 3) * 2)) & 3;
         int b2 = (qs[32 + (i >> 3)] >> (i & 7)) & 1;

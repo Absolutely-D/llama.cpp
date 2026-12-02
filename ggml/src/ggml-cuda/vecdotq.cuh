@@ -1455,64 +1455,307 @@ static __device__ __forceinline__ float vec_dot_iq4_xs_q8_1(
     return d * sumi;
 }
 
-// AQuant CUDA vec_dot_q8_1
-template <int aq_type, int ts>
-static __device__ __forceinline__ float vec_dot_aq_q8_1(
+// AQuant CUDA vec_dot_q8_1 (dp4a + fast unswitched / single-FWHT paths)
+static __device__ __forceinline__ float aq_cuda_load_f16(const uint8_t * p) {
+    uint16_t u = (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+    half h;
+    memcpy(&h, &u, 2);
+    return __half2float(h);
+}
+
+static __device__ __forceinline__ float vec_dot_aq1_q8_1(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * ts;
-    const block_q8_1 * bq8_1_chunk = bq8_1 + iqs;
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 24;
+    const float d = aq_cuda_load_f16(raw);
+    const float m = aq_cuda_load_f16(raw + 2);
+    const uint8_t * sub = raw + 4;
+    const uint8_t * qs  = raw + 8 + iqs * 4;
+    const block_q8_1 * c = bq8_1 + iqs;
+    const int * q8 = (const int *)c->qs;
+    float total = 0.0f;
+#pragma unroll
+    for (int hg = 0; hg < 2; ++hg) {
+        int g = iqs * 2 + hg;
+        uint8_t sq = (sub[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+        int sum_sq = 0, sum_q = 0;
+#pragma unroll
+        for (int k4 = 0; k4 < 4; ++k4) {
+            int nib = (qs[hg * 2 + (k4 >> 1)] >> ((k4 & 1) * 4)) & 0x0Fu;
+            int v = ((nib & 1) ? 1 : 0xFF)
+                  | (((nib & 2) ? 1 : 0xFF) << 8)
+                  | (((nib & 4) ? 1 : 0xFF) << 16)
+                  | (((nib & 8) ? 1 : 0xFF) << 24);
+            sum_sq = ggml_cuda_dp4a(v, q8[hg * 4 + k4], sum_sq);
+            sum_q  = ggml_cuda_dp4a(0x01010101, q8[hg * 4 + k4], sum_q);
+        }
+        total += (d * AQ_DEV_SUB16[sq]) * (float)sum_sq + m * (float)sum_q;
+    }
+    return total * __low2float(c->ds);
+}
+
+static __device__ __forceinline__ float vec_dot_aq2s8_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 44;
+    const float d  = aq_cuda_load_f16(raw);
+    const float dm = aq_cuda_load_f16(raw + 2);
+    const uint8_t * scs = raw + 4;
+    const uint8_t * mns = raw + 8;
+    const uint8_t * qs  = raw + 12 + iqs * 8;
+    const block_q8_1 * c = bq8_1 + iqs;
+    const int * q8 = (const int *)c->qs;
+    float total = 0.0f;
+#pragma unroll
+    for (int hg = 0; hg < 2; ++hg) {
+        int g = iqs * 2 + hg;
+        uint8_t sq = (scs[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+        uint8_t mq = (mns[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+        int sum_cq = 0, sum_q = 0;
+#pragma unroll
+        for (int k4 = 0; k4 < 4; ++k4) {
+            uint8_t p = qs[hg * 4 + k4];
+            int v = (p & 3) | (((p >> 2) & 3) << 8) | (((p >> 4) & 3) << 16) | (((p >> 6) & 3) << 24);
+            sum_cq = ggml_cuda_dp4a(v, q8[hg * 4 + k4], sum_cq);
+            sum_q  = ggml_cuda_dp4a(0x01010101, q8[hg * 4 + k4], sum_q);
+        }
+        float es = d * AQ_DEV_SUB16[sq];
+        float em = dm * ((float)mq * (1.0f / 15.0f));
+        total += es * (float)sum_cq - em * (float)sum_q;
+    }
+    return total * __low2float(c->ds);
+}
+
+static __device__ __forceinline__ float vec_dot_aq5_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 86;
+    const float d = aq_cuda_load_f16(raw);
+    const uint8_t * sub = raw + 2;
+    const uint8_t * qs  = raw + 6 + iqs * 16;
+    const uint8_t * hi  = raw + 70 + iqs * 4;
+    const block_q8_1 * c = bq8_1 + iqs;
+    const int * q8 = (const int *)c->qs;
+    float total = 0.0f;
+#pragma unroll
+    for (int hg = 0; hg < 2; ++hg) {
+        int g = iqs * 2 + hg;
+        uint8_t sq = (sub[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+        int sum_c = 0, sum_q = 0;
+#pragma unroll
+        for (int k4 = 0; k4 < 4; ++k4) {
+            uint8_t p0 = qs[hg * 8 + k4 * 2 + 0];
+            uint8_t p1 = qs[hg * 8 + k4 * 2 + 1];
+            uint8_t hb = (hi[hg * 2 + (k4 >> 1)] >> ((k4 & 1) * 4)) & 0x0Fu;
+            int c0 = (p0 & 15) | ((hb & 1) << 4);
+            int c1 = (p0 >> 4) | (((hb >> 1) & 1) << 4);
+            int c2 = (p1 & 15) | (((hb >> 2) & 1) << 4);
+            int c3 = (p1 >> 4) | (((hb >> 3) & 1) << 4);
+            int v = c0 | (c1 << 8) | (c2 << 16) | (c3 << 24);
+            sum_c = ggml_cuda_dp4a(v, q8[hg * 4 + k4], sum_c);
+            sum_q = ggml_cuda_dp4a(0x01010101, q8[hg * 4 + k4], sum_q);
+        }
+        total += (d * AQ_DEV_SUB16[sq]) * ((2.0f * (float)sum_c - 31.0f * (float)sum_q) * (1.0f / 31.0f));
+    }
+    return total * __low2float(c->ds);
+}
+
+static __device__ __forceinline__ float vec_dot_aq2_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 38;
+    const float d = aq_cuda_load_f16(raw);
+    const uint8_t * sub = raw + 2;
+    const uint8_t * qs  = raw + 6 + iqs * 8;
+    const block_q8_1 * c = bq8_1 + iqs;
+    float total = 0.0f;
+#pragma unroll
+    for (int hg = 0; hg < 2; ++hg) {
+        int g = iqs * 2 + hg;
+        uint8_t sq = (sub[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+        float eff = d * AQ_DEV_SUB16[sq];
+        float gsum = 0.0f;
+#pragma unroll
+        for (int j = 0; j < 16; ++j) {
+            int cc = (qs[hg * 4 + (j >> 2)] >> ((j & 3) * 2)) & 3;
+            gsum += AQ_DEV_BOOK_N2[cc] * (float)c->qs[hg * 16 + j];
+        }
+        total += eff * gsum;
+    }
+    return total * __low2float(c->ds);
+}
+
+static __device__ __forceinline__ float vec_dot_aq3_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 54;
+    const float d = aq_cuda_load_f16(raw);
+    const uint8_t * sub = raw + 2;
+    const uint8_t * qs  = raw + 6 + iqs * 8;
+    const uint8_t * hi  = raw + 38 + iqs * 4;
+    const block_q8_1 * c = bq8_1 + iqs;
+    float total = 0.0f;
+#pragma unroll
+    for (int hg = 0; hg < 2; ++hg) {
+        int g = iqs * 2 + hg;
+        uint8_t sq = (sub[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+        float eff = d * AQ_DEV_SUB16[sq];
+        float gsum = 0.0f;
+#pragma unroll
+        for (int j = 0; j < 16; ++j) {
+            int lo = (qs[hg * 4 + (j >> 2)] >> ((j & 3) * 2)) & 3;
+            int hb = (hi[hg * 2 + (j >> 3)] >> (j & 7)) & 1;
+            gsum += AQ_DEV_BOOK_N3[lo | (hb << 2)] * (float)c->qs[hg * 16 + j];
+        }
+        total += eff * gsum;
+    }
+    return total * __low2float(c->ds);
+}
+
+static __device__ __forceinline__ float vec_dot_aq3s8_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 58;
+    const float d = aq_cuda_load_f16(raw);
+    const uint8_t * sub = raw + 2;
+    const uint8_t * qs  = raw + 10 + iqs * 8;
+    const uint8_t * hi  = raw + 42 + iqs * 4;
+    const block_q8_1 * c = bq8_1 + iqs;
+    float total = 0.0f;
+#pragma unroll
+    for (int qg = 0; qg < 4; ++qg) {
+        int g = iqs * 4 + qg;
+        uint8_t sq = (sub[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+        float eff = d * AQ_DEV_SUB16[sq];
+        float gsum = 0.0f;
+#pragma unroll
+        for (int j = 0; j < 8; ++j) {
+            int idx = qg * 8 + j;
+            int lo = (qs[idx >> 2] >> ((idx & 3) * 2)) & 3;
+            int hb = (hi[qg] >> j) & 1;
+            gsum += AQ_DEV_BOOK_N3[lo | (hb << 2)] * (float)c->qs[idx];
+        }
+        total += eff * gsum;
+    }
+    return total * __low2float(c->ds);
+}
+
+static __device__ __forceinline__ float vec_dot_aq4_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 19;
+    const float d = aq_cuda_load_f16(raw);
+    uint8_t sub0 = raw[2];
+    const uint8_t * qs = raw + 3;
+    const block_q8_1 * c = bq8_1 + iqs;
+    float total = 0.0f;
+#pragma unroll
+    for (int hg = 0; hg < 2; ++hg) {
+        uint8_t sq = (sub0 >> (hg * 4)) & 0x0Fu;
+        float eff = d * AQ_DEV_SUB16[sq];
+        float gsum = 0.0f;
+#pragma unroll
+        for (int j = 0; j < 16; ++j) {
+            int idx = hg * 16 + j;
+            int cc = (qs[idx >> 1] >> ((idx & 1) * 4)) & 15;
+            gsum += AQ_DEV_BOOK_N4[cc] * (float)c->qs[idx];
+        }
+        total += eff * gsum;
+    }
+    return total * __low2float(c->ds);
+}
+
+static __device__ __forceinline__ float vec_dot_aq4s8_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 20;
+    const float d = aq_cuda_load_f16(raw);
+    const uint8_t * sub = raw + 2;
+    const uint8_t * qs  = raw + 4;
+    const block_q8_1 * c = bq8_1 + iqs;
+    float total = 0.0f;
+#pragma unroll
+    for (int g = 0; g < 4; ++g) {
+        uint8_t sq = (sub[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+        float eff = d * AQ_DEV_SUB16[sq];
+        float gsum = 0.0f;
+#pragma unroll
+        for (int j = 0; j < 8; ++j) {
+            int idx = g * 8 + j;
+            int cc = (qs[idx >> 1] >> ((idx & 1) * 4)) & 15;
+            gsum += AQ_DEV_BOOK_N4[cc] * (float)c->qs[idx];
+        }
+        total += eff * gsum;
+    }
+    return total * __low2float(c->ds);
+}
+
+static __device__ __forceinline__ float vec_dot_aq2h_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 38;
+    const float d = aq_cuda_load_f16(raw);
+    const uint8_t * sub = raw + 2;
+    const uint8_t * qs  = raw + 6;
+    float w[128];
+    for (int g = 0; g < 8; ++g) {
+        float eff = d * AQ_DEV_SUB16[(sub[g >> 1] >> ((g & 1) * 4)) & 0x0Fu];
+        for (int j = 0; j < 16; ++j) {
+            int i = g * 16 + j;
+            w[i] = eff * AQ_DEV_BOOK_N2[(qs[i >> 2] >> ((i & 3) * 2)) & 3];
+        }
+    }
+    aq_dev_fwht_128(w);
+    const block_q8_1 * c = bq8_1 + iqs;
     const int base = iqs * 32;
     float sumf = 0.0f;
 #pragma unroll
-    for (int j = 0; j < 32; ++j) {
-        sumf += aq_dev_decode_elem(aq_type, raw, base + j) * (float)bq8_1_chunk->qs[j];
+    for (int j = 0; j < 32; ++j) sumf += w[base + j] * (float)c->qs[j];
+    return sumf * __low2float(c->ds);
+}
+
+static __device__ __forceinline__ float vec_dot_aq2s8h_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 44;
+    const float d  = aq_cuda_load_f16(raw);
+    const float dm = aq_cuda_load_f16(raw + 2);
+    const uint8_t * scs = raw + 4;
+    const uint8_t * mns = raw + 8;
+    const uint8_t * qs  = raw + 12;
+    float w[128];
+    for (int g = 0; g < 8; ++g) {
+        float es = d  * AQ_DEV_SUB16[(scs[g >> 1] >> ((g & 1) * 4)) & 0x0Fu];
+        float em = dm * ((float)((mns[g >> 1] >> ((g & 1) * 4)) & 0x0Fu) * (1.0f / 15.0f));
+        for (int j = 0; j < 16; ++j) {
+            int i = g * 16 + j;
+            int cc = (qs[i >> 2] >> ((i & 3) * 2)) & 3;
+            w[i] = es * (float)cc - em;
+        }
     }
-    return sumf * __low2float(bq8_1_chunk->ds);
-}
-static __device__ __forceinline__ float vec_dot_aq1_q8_1(
-    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    return vec_dot_aq_q8_1<AQ_TYPE_AQ1, 24>(vbq, bq8_1, kbx, iqs);
-}
-static __device__ __forceinline__ float vec_dot_aq2_q8_1(
-    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    return vec_dot_aq_q8_1<AQ_TYPE_AQ2, 38>(vbq, bq8_1, kbx, iqs);
-}
-static __device__ __forceinline__ float vec_dot_aq2s8_q8_1(
-    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    return vec_dot_aq_q8_1<AQ_TYPE_AQ2S8, 44>(vbq, bq8_1, kbx, iqs);
-}
-static __device__ __forceinline__ float vec_dot_aq3_q8_1(
-    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    return vec_dot_aq_q8_1<AQ_TYPE_AQ3, 54>(vbq, bq8_1, kbx, iqs);
-}
-static __device__ __forceinline__ float vec_dot_aq3s8_q8_1(
-    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    return vec_dot_aq_q8_1<AQ_TYPE_AQ3S8, 58>(vbq, bq8_1, kbx, iqs);
-}
-static __device__ __forceinline__ float vec_dot_aq4_q8_1(
-    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    return vec_dot_aq_q8_1<AQ_TYPE_AQ4, 19>(vbq, bq8_1, kbx, iqs);
-}
-static __device__ __forceinline__ float vec_dot_aq4s8_q8_1(
-    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    return vec_dot_aq_q8_1<AQ_TYPE_AQ4S8, 20>(vbq, bq8_1, kbx, iqs);
-}
-static __device__ __forceinline__ float vec_dot_aq5_q8_1(
-    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    return vec_dot_aq_q8_1<AQ_TYPE_AQ5, 86>(vbq, bq8_1, kbx, iqs);
-}
-static __device__ __forceinline__ float vec_dot_aq2h_q8_1(const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 38; const block_q8_1 * c = bq8_1 + iqs; float sumf = 0.0f;
-    for (int j = 0; j < 32; ++j) sumf += aq_dev_decode_any(AQ_TYPE_AQ2H, raw, iqs * 32 + j) * (float)c->qs[j];
+    aq_dev_fwht_128(w);
+    const block_q8_1 * c = bq8_1 + iqs;
+    const int base = iqs * 32;
+    float sumf = 0.0f;
+#pragma unroll
+    for (int j = 0; j < 32; ++j) sumf += w[base + j] * (float)c->qs[j];
     return sumf * __low2float(c->ds);
 }
-static __device__ __forceinline__ float vec_dot_aq2s8h_q8_1(const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 44; const block_q8_1 * c = bq8_1 + iqs; float sumf = 0.0f;
-    for (int j = 0; j < 32; ++j) sumf += aq_dev_decode_any(AQ_TYPE_AQ2S8H, raw, iqs * 32 + j) * (float)c->qs[j];
-    return sumf * __low2float(c->ds);
-}
-static __device__ __forceinline__ float vec_dot_aq2t_q8_1(const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
-    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 38; const block_q8_1 * c = bq8_1 + iqs; float sumf = 0.0f;
-    for (int j = 0; j < 32; ++j) sumf += aq_dev_decode_any(AQ_TYPE_AQ2T, raw, iqs * 32 + j) * (float)c->qs[j];
+
+static __device__ __forceinline__ float vec_dot_aq2t_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const uint8_t * raw = (const uint8_t *)vbq + (size_t)kbx * 38;
+    const float d0 = aq_cuda_load_f16(raw);
+    const uint8_t * sub = raw + 2;
+    const uint8_t * qs  = raw + 6;
+    float w[128];
+    int st = 0;
+    for (int g = 0; g < 8; ++g) {
+        float eff = d0 * AQ_DEV_SUB16[(sub[g >> 1] >> ((g & 1) * 4)) & 0x0Fu];
+        for (int j = 0; j < 16; ++j) {
+            int idx = g * 16 + j;
+            int code = (qs[idx >> 2] >> ((idx & 3) * 2)) & 3;
+            int b0 = code & 1;
+            int coset = aq_dev_tcq_coset(st, b0);
+            w[idx] = eff * AQ_DEV_BOOK_N3[coset + (code >> 1) * 4];
+            st = ((st << 1) | b0) & 7;
+        }
+    }
+    aq_dev_fwht_128(w);
+    const block_q8_1 * c = bq8_1 + iqs;
+    const int base = iqs * 32;
+    float sumf = 0.0f;
+#pragma unroll
+    for (int j = 0; j < 32; ++j) sumf += w[base + j] * (float)c->qs[j];
     return sumf * __low2float(c->ds);
 }

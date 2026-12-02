@@ -253,7 +253,7 @@ static inline int aq_tcq_coset(int state, int b0) {
     return ((state & 1) << 1) | (((state >> 1) ^ (state >> 2) ^ b0) & 1);
 }
 
-static void aq_quantize_aq2t_row(const float * x, void * dst, int64_t k) {
+static void aq_quantize_aq2t_row(const float * x, void * dst, int64_t k, const float * imatrix) {
     int64_t nb = k / 128;
     static const float CLIPS[3] = { 1.0f, 0.90f, 0.80f };
     for (int64_t b = 0; b < nb; ++b) {
@@ -421,6 +421,38 @@ static void aq_quantize_aq2t_row(const float * x, void * dst, int64_t k) {
         for (int g = 0; g < 8; ++g) out->sub[g >> 1] |= (uint8_t)(best_sq[g] << ((g & 1) * 4));
         memset(out->qs, 0, 32);
         for (int i = 0; i < 128; ++i) out->qs[i >> 2] |= (uint8_t)((best_codes[i] & 3) << ((i & 3) * 2));
+
+        if (imatrix) {
+            const float * wb = imatrix + b * 128;
+            float w_bar = 0.0f;
+            for (int i = 0; i < 128; ++i) w_bar += wb[i];
+            w_bar *= (1.0f / 128.0f);
+            if (w_bar > 1e-12f) {
+                float x_hat[128];
+                aq_dequantize_row(AQ_TYPE_AQ2T, out, x_hat, 128);
+                double err0 = 0.0;
+                float grad[128];
+                for (int i = 0; i < 128; ++i) {
+                    float diff = x[b * 128 + i] - x_hat[i];
+                    err0 += (double)wb[i] * (double)diff * (double)diff;
+                    grad[i] = wb[i] * diff;
+                }
+                aq_fwht_128(grad);
+                float x_adj[128];
+                for (int i = 0; i < 128; ++i) x_adj[i] = rot[i] + 0.5f * grad[i] / w_bar;
+                aq_fwht_128(x_adj);
+                block_aq2 cand;
+                aq_quantize_aq2t_row(x_adj, &cand, 128, NULL);
+                float x_hat2[128];
+                aq_dequantize_row(AQ_TYPE_AQ2T, &cand, x_hat2, 128);
+                double err1 = 0.0;
+                for (int i = 0; i < 128; ++i) {
+                    float diff = x[b * 128 + i] - x_hat2[i];
+                    err1 += (double)wb[i] * (double)diff * (double)diff;
+                }
+                if (err1 < err0) *out = cand;
+            }
+        }
     }
 }
 
@@ -725,14 +757,44 @@ void aq_quantize_row_imatrix(enum aq_type t, const float * x, void * dst, int64_
         int64_t nb_h = k / 128;
         float rot[128];
         for (int64_t b = 0; b < nb_h; ++b) {
+            uint8_t * out_b = (uint8_t *)dst + (size_t)b * ts_h;
             memcpy(rot, x + b * 128, 128 * sizeof(float));
             aq_fwht_128(rot);
-            // FWHT mixes all 128 coordinates equally, so use uniform/mean block importance if imatrix is set
-            aq_quantize_row_imatrix(base_t, rot, (uint8_t *)dst + (size_t)b * ts_h, 128, NULL);
+            aq_quantize_row_imatrix(base_t, rot, out_b, 128, NULL);
+            if (imatrix) {
+                const float * wb = imatrix + b * 128;
+                float w_bar = 0.0f;
+                for (int i = 0; i < 128; ++i) w_bar += wb[i];
+                w_bar *= (1.0f / 128.0f);
+                if (w_bar > 1e-12f) {
+                    float x_hat[128];
+                    aq_dequantize_row(t, out_b, x_hat, 128);
+                    double err0 = 0.0;
+                    float grad[128];
+                    for (int i = 0; i < 128; ++i) {
+                        float diff = x[b * 128 + i] - x_hat[i];
+                        err0 += (double)wb[i] * (double)diff * (double)diff;
+                        grad[i] = wb[i] * diff;
+                    }
+                    aq_fwht_128(grad);
+                    float rot_adj[128];
+                    for (int i = 0; i < 128; ++i) rot_adj[i] = rot[i] + 0.5f * grad[i] / w_bar;
+                    uint8_t cand_b[64];
+                    aq_quantize_row_imatrix(base_t, rot_adj, cand_b, 128, NULL);
+                    float x_hat2[128];
+                    aq_dequantize_row(t, cand_b, x_hat2, 128);
+                    double err1 = 0.0;
+                    for (int i = 0; i < 128; ++i) {
+                        float diff = x[b * 128 + i] - x_hat2[i];
+                        err1 += (double)wb[i] * (double)diff * (double)diff;
+                    }
+                    if (err1 < err0) memcpy(out_b, cand_b, ts_h);
+                }
+            }
         }
         return;
     }
-    if (t == AQ_TYPE_AQ2T) { (void)imatrix; aq_quantize_aq2t_row(x, dst, k); return; }
+    if (t == AQ_TYPE_AQ2T) { aq_quantize_aq2t_row(x, dst, k, imatrix); return; }
     if (t == AQ_TYPE_AQ1) { aq_quantize_aq1_row(x, dst, k, imatrix); return; }
     if (t == AQ_TYPE_AQ2S8) { aq_quantize_aq2s8_row(x, dst, k, imatrix); return; }
     int qk = aq_block_size(t);
@@ -1244,6 +1306,43 @@ void aq_vec_dot_q8_0(enum aq_type t, int n, float * s, const void * vx, const vo
     const uint8_t * px = (const uint8_t *)vx;
     float sum = 0.0f;
 
+    if (t == AQ_TYPE_AQ1) {
+        for (int b = 0; b < nb; ++b) {
+            const block_aq1 * bx = (const block_aq1 *)(px + (size_t)b * sizeof(block_aq1));
+            float d0 = aq_fp16_to_fp32(bx->d);
+            float m0 = aq_fp16_to_fp32(bx->m);
+            const aq_block_q8_0 * yq0 = &y[b * 4];
+            float dy[4] = {
+                aq_fp16_to_fp32(yq0[0].d), aq_fp16_to_fp32(yq0[1].d),
+                aq_fp16_to_fp32(yq0[2].d), aq_fp16_to_fp32(yq0[3].d),
+            };
+            for (int g = 0; g < 8; ++g) {
+                uint8_t sq = (bx->sub[g >> 1] >> ((g & 1) * 4)) & 0x0Fu;
+                float e = d0 * AQ_SUB16[sq];
+                const int8_t * q8 = yq0[g >> 1].qs + ((g & 1) * 16);
+                int sum_sq = 0;
+                int sum_q  = 0;
+                for (int k4 = 0; k4 < 4; ++k4) {
+                    const int8_t * a = q8 + k4 * 4;
+                    int a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
+                    int s01_nn = -a0 - a1, s01_pn = a0 - a1, s01_np = -a0 + a1, s01_pp = a0 + a1;
+                    int s23_nn = -a2 - a3, s23_pn = a2 - a3, s23_np = -a2 + a3, s23_pp = a2 + a3;
+                    int lut[16] = {
+                        s01_nn + s23_nn, s01_pn + s23_nn, s01_np + s23_nn, s01_pp + s23_nn,
+                        s01_nn + s23_pn, s01_pn + s23_pn, s01_np + s23_pn, s01_pp + s23_pn,
+                        s01_nn + s23_np, s01_pn + s23_np, s01_np + s23_np, s01_pp + s23_np,
+                        s01_nn + s23_pp, s01_pn + s23_pp, s01_np + s23_pp, s01_pp + s23_pp,
+                    };
+                    int nib = (bx->qs[g * 2 + (k4 >> 1)] >> ((k4 & 1) * 4)) & 0x0Fu;
+                    sum_sq += lut[nib];
+                    sum_q  += lut[15];
+                }
+                sum += dy[g >> 1] * (m0 * (float)sum_q + e * (float)sum_sq);
+            }
+        }
+        *s = sum;
+        return;
+    }
     if (t == AQ_TYPE_AQ2S8) {
         for (int b = 0; b < nb; ++b) {
             const block_aq2s8 * bx = (const block_aq2s8 *)(px + (size_t)b * sizeof(block_aq2s8));
