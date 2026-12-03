@@ -1350,11 +1350,16 @@ static std::unordered_map<std::string, ggml_type> target_bpw_type(
         const ggml_type_traits * traits = ggml_get_type_traits(quant_type);
         if (!traits || !traits->to_float) { return qe; }
 
-        auto quant_dequant_row = [&](const float * src, float * dst, const float * v) {
-            ggml_quantize_chunk(quant_type, src, quantized_buffer.data(), 0, 1, n_per_row, v);
-            if (quant_type == GGML_TYPE_F16) { ggml_fp16_to_fp32_row((const ggml_fp16_t *)quantized_buffer.data(), dst, (int)n_per_row); }
-            else if (quant_type == GGML_TYPE_BF16) { ggml_bf16_to_fp32_row((const ggml_bf16_t *)quantized_buffer.data(), dst, (int)n_per_row); }
-            else { traits->to_float(quantized_buffer.data(), dst, (int)n_per_row); }
+        auto quantize_slice = [&](const float * src, int64_t rs, const float * v) {
+            const size_t need = (size_t)rs * row_sz + SAFETY_PADDING;
+            if (quantized_buffer.size() < need) { quantized_buffer.resize(need); }
+            ggml_quantize_chunk(quant_type, src, quantized_buffer.data(), 0, rs, n_per_row, v);
+        };
+        auto dequant_row = [&](int64_t r, float * dst) {
+            const uint8_t * qrow = quantized_buffer.data() + (size_t)r * row_sz;
+            if (quant_type == GGML_TYPE_F16) { ggml_fp16_to_fp32_row((const ggml_fp16_t *)qrow, dst, (int)n_per_row); }
+            else if (quant_type == GGML_TYPE_BF16) { ggml_bf16_to_fp32_row((const ggml_bf16_t *)qrow, dst, (int)n_per_row); }
+            else { traits->to_float(qrow, dst, (int)n_per_row); }
         };
 
         const bool has_vals = values_sample != nullptr;
@@ -1430,11 +1435,12 @@ static std::unordered_map<std::string, ggml_type> target_bpw_type(
                 const float * v  = values_sample + s * n_per_row;
                 const float * vw = valw + s * n_per_row;
                 double slice_sum = 0.0;
+                quantize_slice(f32_sample.data() + off, rs, v);
 
                 for (int64_t r = 0; r < rs; ++r, ++sample_idx) {
                     const float * wx = f32_sample.data() + off;
                     float * wy = dequantized_buffer.data();
-                    quant_dequant_row(wx, wy, v);
+                    dequant_row(r, wy);
 
                     double dot = 0.0;
                     double ny = 0.0;
@@ -1500,11 +1506,12 @@ static std::unordered_map<std::string, ggml_type> target_bpw_type(
 
             std::vector<double> slice_mse_norm;
             slice_mse_norm.reserve(rs);
+            quantize_slice(f32_sample.data() + off, rs, val);
 
             for (int64_t r = 0; r < rs; ++r, ++row_idx) {
                 const float * x = f32_sample.data() + off;
                 float * y = dequantized_buffer.data();
-                quant_dequant_row(x, y, val);
+                dequant_row(r, y);
 
                 double w_err = 0.0;
                 double bias_num = 0.0;
