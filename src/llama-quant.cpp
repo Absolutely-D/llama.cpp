@@ -933,30 +933,46 @@ static std::unordered_map<std::string, ggml_type> target_bpw_type(
         float boost = 1.0f;
     };
 
-    // Quantization types
-    static constexpr ggml_type quant_types[] = {
-        GGML_TYPE_IQ1_S,
-        GGML_TYPE_IQ1_M,
-        GGML_TYPE_IQ2_XXS,
-        GGML_TYPE_IQ2_XS,
-        GGML_TYPE_IQ2_S,
-        GGML_TYPE_IQ3_XXS,
-        GGML_TYPE_IQ3_S,
-        GGML_TYPE_IQ4_XS,
-        GGML_TYPE_IQ4_NL,
-        GGML_TYPE_Q2_K,
-        GGML_TYPE_Q3_K,
-        GGML_TYPE_Q4_0,
-        GGML_TYPE_Q4_1,
-        GGML_TYPE_Q4_K,
-        GGML_TYPE_Q5_0,
-        GGML_TYPE_Q5_1,
-        GGML_TYPE_Q5_K,
-        GGML_TYPE_Q6_K,
-        GGML_TYPE_Q8_0,
-        GGML_TYPE_F16,
-        GGML_TYPE_BF16,
-    };
+    // Quantization types (use AQuant pool when ftype is AQ*)
+    const bool use_aq_pool = qs.params->ftype >= LLAMA_FTYPE_MOSTLY_AQ1 && qs.params->ftype <= LLAMA_FTYPE_MOSTLY_AQ2T;
+    const std::vector<ggml_type> quant_types = use_aq_pool
+        ? std::vector<ggml_type>{
+            GGML_TYPE_AQ1,
+            GGML_TYPE_AQ2,
+            GGML_TYPE_AQ2S8,
+            GGML_TYPE_AQ3,
+            GGML_TYPE_AQ3S8,
+            GGML_TYPE_AQ4,
+            GGML_TYPE_AQ4S8,
+            GGML_TYPE_AQ5,
+            GGML_TYPE_Q6_K,
+            GGML_TYPE_Q8_0,
+            GGML_TYPE_F16,
+            GGML_TYPE_BF16,
+        }
+        : std::vector<ggml_type>{
+            GGML_TYPE_IQ1_S,
+            GGML_TYPE_IQ1_M,
+            GGML_TYPE_IQ2_XXS,
+            GGML_TYPE_IQ2_XS,
+            GGML_TYPE_IQ2_S,
+            GGML_TYPE_IQ3_XXS,
+            GGML_TYPE_IQ3_S,
+            GGML_TYPE_IQ4_XS,
+            GGML_TYPE_IQ4_NL,
+            GGML_TYPE_Q2_K,
+            GGML_TYPE_Q3_K,
+            GGML_TYPE_Q4_0,
+            GGML_TYPE_Q4_1,
+            GGML_TYPE_Q4_K,
+            GGML_TYPE_Q5_0,
+            GGML_TYPE_Q5_1,
+            GGML_TYPE_Q5_K,
+            GGML_TYPE_Q6_K,
+            GGML_TYPE_Q8_0,
+            GGML_TYPE_F16,
+            GGML_TYPE_BF16,
+        };
 
     static constexpr double EPSILON = 1e-12;
     static constexpr double LQ_INFINITE = std::numeric_limits<double>::infinity();
@@ -1203,7 +1219,7 @@ static std::unordered_map<std::string, ggml_type> target_bpw_type(
             uint64_t sz = 0;
             ifs.read((char *)& sz, sizeof(sz));
             if (!ifs.good()) { break; }
-            if (sz == 0 || sz > std::size(quant_types)) {
+            if (sz == 0 || sz > quant_types.size()) {
                 LLAMA_LOG_WARN("%s: candidate count out of range, ignoring state file\n", func);
                 return {};
             }
@@ -1221,7 +1237,7 @@ static std::unordered_map<std::string, ggml_type> target_bpw_type(
                 uint64_t b = 0;
                 ifs.read((char *)& t, sizeof(t));
                 if (!ifs.good()) { break; }
-                if (std::find(std::begin(quant_types), std::end(quant_types), t) == std::end(quant_types)) {
+                if (std::find(quant_types.begin(), quant_types.end(), t) == quant_types.end()) {
                     LLAMA_LOG_WARN("%s: candidate type is not in the selection pool, ignoring state file\n", func);
                     return {};
                 }
@@ -2331,7 +2347,7 @@ static std::unordered_map<std::string, ggml_type> target_bpw_type(
 
         // Build candidates
         std::vector<ggml_type> valid_types;
-        valid_types.reserve(std::size(quant_types));
+        valid_types.reserve(quant_types.size());
         size_t max_row_sz = 0;
         const bool valid_matrix = val_vec_ptr != nullptr;
 

@@ -872,9 +872,10 @@ int llama_quantize(int argc, char ** argv) {
         }
         arg_idx++;
 
-        // If --target-bpw or --target-size are set, select a quantization type and ignore any user specified type
+        // If --target-bpw or --target-size are set, select a quantization type unless user specified an AQ* type
         if (params.target_bpw != -1.0f || params.target_size != -1) {
-            auto * ftype = params.target_bpw != -1.0f ? const_cast<char *>(get_ftype(params.target_bpw)) : const_cast<char *>("F16");
+            const bool user_aq = (argc > arg_idx) && (strncasecmp(argv[arg_idx], "AQ", 2) == 0);
+            auto * ftype = user_aq ? argv[arg_idx] : (params.target_bpw != -1.0f ? const_cast<char *>(get_ftype(params.target_bpw)) : const_cast<char *>("F16"));
             bool added_type = false;
             if (argc == arg_idx) {
                 tmp_argv.push_back(ftype);
