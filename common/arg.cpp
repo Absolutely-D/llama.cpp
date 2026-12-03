@@ -289,6 +289,11 @@ const std::vector<ggml_type> kv_cache_types = {
     GGML_TYPE_IQ4_NL,
     GGML_TYPE_Q5_0,
     GGML_TYPE_Q5_1,
+    GGML_TYPE_AQ2H,
+    GGML_TYPE_AQ2S8H,
+    GGML_TYPE_AQ2S8,
+    GGML_TYPE_AQ3S8,
+    GGML_TYPE_AQ4S8,
 };
 
 static ggml_type kv_cache_type_from_str(const std::string & s) {

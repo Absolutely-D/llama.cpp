@@ -2,6 +2,7 @@
 
 #include "ggml-common.h"
 #include "convert.cuh"
+#include "../aquant/aquant_cuda.cuh"
 
 static __device__ __forceinline__ int best_index_int8(int n, const int8_t * val, float x) {
     if (x <= val[0]) return 0;
@@ -209,6 +210,51 @@ static __device__ void cpy_blck_f32_q8_0(const char * cxi, char * cdsti) {
 
 static __device__ void cpy_blck_f32_iq4_nl(const char * cxi, char * cdsti) {
     quantize_f32_iq4_nl_block((const float *)cxi, (block_iq4_nl *)cdsti);
+}
+
+static __device__ void quantize_f32_aq4s8_block(const float * __restrict__ x, block_aq4s8 * __restrict__ y) {
+    aq_dev_quantize_general_block(AQ_TYPE_AQ4S8, x, nullptr, (uint8_t *)y);
+}
+static __device__ void quantize_f32_aq3s8_block(const float * __restrict__ x, block_aq3s8 * __restrict__ y) {
+    aq_dev_quantize_qkx3_block(3, x, nullptr, (uint8_t *)y);
+}
+static __device__ void quantize_f32_aq2s8_block(const float * __restrict__ x, block_aq2s8 * __restrict__ y) {
+    aq_dev_quantize_qkx3_block(2, x, nullptr, (uint8_t *)y);
+}
+static __device__ void quantize_f32_aq2h_block(const float * __restrict__ x, block_aq2 * __restrict__ y) {
+    float rot[128];
+    for (int i = 0; i < 128; ++i) rot[i] = x[i];
+    aq_dev_fwht_128(rot);
+    aq_dev_quantize_general_block(AQ_TYPE_AQ2, rot, nullptr, (uint8_t *)y);
+}
+static __device__ void quantize_f32_aq2s8h_block(const float * __restrict__ x, block_aq2s8 * __restrict__ y) {
+    float rot[128];
+    for (int i = 0; i < 128; ++i) rot[i] = x[i];
+    aq_dev_fwht_128(rot);
+    aq_dev_quantize_qkx3_block(2, rot, nullptr, (uint8_t *)y);
+}
+static __device__ void cpy_blck_f32_aq4s8(const char * cxi, char * cdsti) {
+    quantize_f32_aq4s8_block((const float *)cxi, (block_aq4s8 *)cdsti);
+}
+static __device__ void cpy_blck_f32_aq3s8(const char * cxi, char * cdsti) {
+    aq_dev_quantize_qkx3_block(3, (const float *)cxi, nullptr, (uint8_t *)cdsti);
+}
+static __device__ void cpy_blck_f32_aq2s8(const char * cxi, char * cdsti) {
+    aq_dev_quantize_qkx3_block(2, (const float *)cxi, nullptr, (uint8_t *)cdsti);
+}
+static __device__ void cpy_blck_f32_aq2h(const char * cxi, char * cdsti) {
+    float rot[128];
+    const float * x = (const float *)cxi;
+    for (int i = 0; i < 128; ++i) rot[i] = x[i];
+    aq_dev_fwht_128(rot);
+    aq_dev_quantize_general_block(AQ_TYPE_AQ2, rot, nullptr, (uint8_t *)cdsti);
+}
+static __device__ void cpy_blck_f32_aq2s8h(const char * cxi, char * cdsti) {
+    float rot[128];
+    const float * x = (const float *)cxi;
+    for (int i = 0; i < 128; ++i) rot[i] = x[i];
+    aq_dev_fwht_128(rot);
+    aq_dev_quantize_qkx3_block(2, rot, nullptr, (uint8_t *)cdsti);
 }
 
 template<typename src_t, typename dst_t>

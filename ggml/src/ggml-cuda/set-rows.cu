@@ -337,6 +337,31 @@ static void set_rows_cuda(ggml_backend_cuda_context & ctx, const ggml_tensor * s
             nb1, nb2, nb3,
             stream
         );
+    } else if (dst->type == GGML_TYPE_AQ4S8) {
+        set_rows_cuda_quant<src_t, idx_t, block_aq4s8, 32, quantize_f32_aq4s8_block>(
+            src0_d, src1_d, (block_aq4s8*)dst->data,
+            ne00, ne01, ne02, ne03, ne10, ne11, ne12, ne13,
+            nb01, nb02, nb03, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+    } else if (dst->type == GGML_TYPE_AQ3S8) {
+        set_rows_cuda_quant<src_t, idx_t, block_aq3s8, 128, quantize_f32_aq3s8_block>(
+            src0_d, src1_d, (block_aq3s8*)dst->data,
+            ne00, ne01, ne02, ne03, ne10, ne11, ne12, ne13,
+            nb01, nb02, nb03, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+    } else if (dst->type == GGML_TYPE_AQ2S8) {
+        set_rows_cuda_quant<src_t, idx_t, block_aq2s8, 128, quantize_f32_aq2s8_block>(
+            src0_d, src1_d, (block_aq2s8*)dst->data,
+            ne00, ne01, ne02, ne03, ne10, ne11, ne12, ne13,
+            nb01, nb02, nb03, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+    } else if (dst->type == GGML_TYPE_AQ2H) {
+        set_rows_cuda_quant<src_t, idx_t, block_aq2, 128, quantize_f32_aq2h_block>(
+            src0_d, src1_d, (block_aq2*)dst->data,
+            ne00, ne01, ne02, ne03, ne10, ne11, ne12, ne13,
+            nb01, nb02, nb03, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+    } else if (dst->type == GGML_TYPE_AQ2S8H) {
+        set_rows_cuda_quant<src_t, idx_t, block_aq2s8, 128, quantize_f32_aq2s8h_block>(
+            src0_d, src1_d, (block_aq2s8*)dst->data,
+            ne00, ne01, ne02, ne03, ne10, ne11, ne12, ne13,
+            nb01, nb02, nb03, nb10, nb11, nb12, nb1, nb2, nb3, stream);
     } else {
         GGML_ABORT("unsupported type %s", ggml_type_name(dst->type));
     }
