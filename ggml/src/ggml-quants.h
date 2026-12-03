@@ -116,6 +116,9 @@ GGML_API void iq3xs_free_impl(int grid_size);
 
 
 // AQuant
+typedef int (*aq_cuda_quantize_fn_t)(int aq_type, const float * src, void * dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+GGML_API void aq_register_cuda_quantize_hook(aq_cuda_quantize_fn_t fn);
+
 GGML_API void quantize_row_aq1_ref(const float * GGML_RESTRICT x, block_aq1 * GGML_RESTRICT y, int64_t k);
 GGML_API void dequantize_row_aq1(const block_aq1 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
 GGML_API size_t quantize_aq1(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);

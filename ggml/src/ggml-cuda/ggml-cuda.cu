@@ -7142,6 +7142,63 @@ static const ggml_backend_reg_i ggml_backend_cuda_reg_interface = {
 };
 
 // backend registry
+extern "C" void aq_register_cuda_quantize_hook(int (*fn)(int, const float *, void *, int64_t, int64_t, const float *));
+
+static int aq_cuda_quantize_impl(int aq_type, const float * src, void * dst,
+                                 int64_t nrows, int64_t n_per_row, const float * imatrix) {
+    static std::mutex aq_mtx;
+    static float * d_src = nullptr;
+    static uint8_t * d_dst = nullptr;
+    static float * d_imat = nullptr;
+    static size_t cap_src = 0, cap_dst = 0, cap_imat = 0;
+    static cudaStream_t stream = nullptr;
+
+    const enum aq_type t = (enum aq_type)aq_type;
+    const int qk = (t == AQ_TYPE_AQ4 || t == AQ_TYPE_AQ4S8) ? 32 : 128;
+    const size_t ts = (t == AQ_TYPE_AQ1) ? 24 : (t == AQ_TYPE_AQ2 || t == AQ_TYPE_AQ2H || t == AQ_TYPE_AQ2T) ? 38 : (t == AQ_TYPE_AQ2S8 || t == AQ_TYPE_AQ2S8H) ? 44 : (t == AQ_TYPE_AQ3) ? 54 : (t == AQ_TYPE_AQ3S8) ? 60 : (t == AQ_TYPE_AQ4) ? 19 : (t == AQ_TYPE_AQ4S8) ? 20 : 86;
+    if (qk <= 0 || ts == 0 || (n_per_row % qk) != 0) return -1;
+
+    const int64_t total_elems = (int64_t)nrows * n_per_row;
+    const size_t need_src  = (size_t)total_elems * sizeof(float);
+    const size_t need_dst  = (size_t)nrows * (size_t)(n_per_row / qk) * ts;
+    const size_t need_imat = imatrix ? ((size_t)n_per_row * sizeof(float)) : 0;
+
+    std::lock_guard<std::mutex> lock(aq_mtx);
+    if (cudaSetDevice(0) != cudaSuccess) return -1;
+    if (!stream && cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking) != cudaSuccess) return -1;
+
+    if (need_src > cap_src) {
+        if (d_src) cudaFree(d_src);
+        d_src = nullptr; cap_src = 0;
+        if (cudaMalloc(&d_src, need_src) != cudaSuccess) return -1;
+        cap_src = need_src;
+    }
+    if (need_dst > cap_dst) {
+        if (d_dst) cudaFree(d_dst);
+        d_dst = nullptr; cap_dst = 0;
+        if (cudaMalloc(&d_dst, need_dst) != cudaSuccess) return -1;
+        cap_dst = need_dst;
+    }
+    if (need_imat > cap_imat) {
+        if (d_imat) cudaFree(d_imat);
+        d_imat = nullptr; cap_imat = 0;
+        if (cudaMalloc(&d_imat, need_imat) != cudaSuccess) return -1;
+        cap_imat = need_imat;
+    }
+
+    if (cudaMemcpyAsync(d_src, src, need_src, cudaMemcpyHostToDevice, stream) != cudaSuccess) return -1;
+    if (imatrix && cudaMemcpyAsync(d_imat, imatrix, need_imat, cudaMemcpyHostToDevice, stream) != cudaSuccess) return -1;
+    aq_quantize_cuda(t, d_src, d_dst, total_elems, imatrix ? d_imat : nullptr, n_per_row, stream);
+    if (cudaMemcpyAsync(dst, d_dst, need_dst, cudaMemcpyDeviceToHost, stream) != cudaSuccess) return -1;
+    if (cudaStreamSynchronize(stream) != cudaSuccess) return -1;
+    return (cudaGetLastError() == cudaSuccess) ? 0 : -1;
+}
+
+__attribute__((constructor))
+static void aq_cuda_auto_register(void) {
+    aq_register_cuda_quantize_hook(aq_cuda_quantize_impl);
+}
+
 ggml_backend_reg_t ggml_backend_cuda_reg() {
     static ggml_backend_reg reg;
     static bool initialized = false;
@@ -7150,6 +7207,7 @@ ggml_backend_reg_t ggml_backend_cuda_reg() {
         static std::mutex mutex;
         std::lock_guard<std::mutex> lock(mutex);
         if (!initialized) {
+            aq_register_cuda_quantize_hook(aq_cuda_quantize_impl);
             ggml_backend_cuda_reg_context * ctx = new ggml_backend_cuda_reg_context;
             const int min_batch_size = ggml_cuda_op_offload_min_batch();
 

@@ -5816,169 +5816,83 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
 }
 
 // AQuant wrappers
-void quantize_row_aq1_ref(const float * GGML_RESTRICT x, block_aq1 * GGML_RESTRICT y, int64_t k) {
-    aq_quantize_row(AQ_TYPE_AQ1, x, y, k);
+static aq_cuda_quantize_fn_t g_aq_cuda_quantize_hook = NULL;
+void aq_register_cuda_quantize_hook(aq_cuda_quantize_fn_t fn) {
+    g_aq_cuda_quantize_hook = fn;
 }
-void dequantize_row_aq1(const block_aq1 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
-    aq_dequantize_row(AQ_TYPE_AQ1, x, y, k);
+
+static size_t aq_quantize_dispatch(enum aq_type t, const float * GGML_RESTRICT src, void * GGML_RESTRICT dst,
+                                   int64_t nrows, int64_t n_per_row, const float * imatrix) {
+    const int qk = aq_block_size(t);
+    const size_t ts = aq_type_size(t);
+    const int64_t total = (int64_t)nrows * n_per_row;
+    if (g_aq_cuda_quantize_hook && total >= 65536 &&
+        g_aq_cuda_quantize_hook((int)t, src, dst, nrows, n_per_row, imatrix) == 0) {
+        return (size_t)nrows * (size_t)(n_per_row / qk) * ts;
+    }
+    if (!imatrix) {
+        aq_quantize_row(t, src, dst, total);
+    } else {
+        const size_t row_size = (size_t)(n_per_row / qk) * ts;
+        for (int64_t r = 0; r < nrows; ++r) {
+            aq_quantize_row_imatrix(t, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
+        }
+    }
+    return (size_t)nrows * (size_t)(n_per_row / qk) * ts;
 }
+
+void quantize_row_aq1_ref(const float * GGML_RESTRICT x, block_aq1 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ1, x, y, k); }
+void dequantize_row_aq1(const block_aq1 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ1, x, y, k); }
 size_t quantize_aq1(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
-    if (!imatrix) {
-        aq_quantize_row(AQ_TYPE_AQ1, src, dst, (int64_t)nrows * n_per_row);
-    } else {
-        size_t row_size = (size_t)(n_per_row / 128) * sizeof(block_aq1);
-        for (int64_t r = 0; r < nrows; ++r) {
-            aq_quantize_row_imatrix(AQ_TYPE_AQ1, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
-        }
-    }
-    return (size_t)nrows * (size_t)(n_per_row / 128) * sizeof(block_aq1);
+    return aq_quantize_dispatch(AQ_TYPE_AQ1, src, dst, nrows, n_per_row, imatrix);
 }
-void quantize_row_aq2_ref(const float * GGML_RESTRICT x, block_aq2 * GGML_RESTRICT y, int64_t k) {
-    aq_quantize_row(AQ_TYPE_AQ2, x, y, k);
-}
-void dequantize_row_aq2(const block_aq2 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
-    aq_dequantize_row(AQ_TYPE_AQ2, x, y, k);
-}
+void quantize_row_aq2_ref(const float * GGML_RESTRICT x, block_aq2 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ2, x, y, k); }
+void dequantize_row_aq2(const block_aq2 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ2, x, y, k); }
 size_t quantize_aq2(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
-    if (!imatrix) {
-        aq_quantize_row(AQ_TYPE_AQ2, src, dst, (int64_t)nrows * n_per_row);
-    } else {
-        size_t row_size = (size_t)(n_per_row / 128) * sizeof(block_aq2);
-        for (int64_t r = 0; r < nrows; ++r) {
-            aq_quantize_row_imatrix(AQ_TYPE_AQ2, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
-        }
-    }
-    return (size_t)nrows * (size_t)(n_per_row / 128) * sizeof(block_aq2);
+    return aq_quantize_dispatch(AQ_TYPE_AQ2, src, dst, nrows, n_per_row, imatrix);
 }
-void quantize_row_aq2s8_ref(const float * GGML_RESTRICT x, block_aq2s8 * GGML_RESTRICT y, int64_t k) {
-    aq_quantize_row(AQ_TYPE_AQ2S8, x, y, k);
-}
-void dequantize_row_aq2s8(const block_aq2s8 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
-    aq_dequantize_row(AQ_TYPE_AQ2S8, x, y, k);
-}
+void quantize_row_aq2s8_ref(const float * GGML_RESTRICT x, block_aq2s8 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ2S8, x, y, k); }
+void dequantize_row_aq2s8(const block_aq2s8 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ2S8, x, y, k); }
 size_t quantize_aq2s8(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
-    if (!imatrix) {
-        aq_quantize_row(AQ_TYPE_AQ2S8, src, dst, (int64_t)nrows * n_per_row);
-    } else {
-        size_t row_size = (size_t)(n_per_row / 128) * sizeof(block_aq2s8);
-        for (int64_t r = 0; r < nrows; ++r) {
-            aq_quantize_row_imatrix(AQ_TYPE_AQ2S8, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
-        }
-    }
-    return (size_t)nrows * (size_t)(n_per_row / 128) * sizeof(block_aq2s8);
+    return aq_quantize_dispatch(AQ_TYPE_AQ2S8, src, dst, nrows, n_per_row, imatrix);
 }
-void quantize_row_aq3_ref(const float * GGML_RESTRICT x, block_aq3 * GGML_RESTRICT y, int64_t k) {
-    aq_quantize_row(AQ_TYPE_AQ3, x, y, k);
-}
-void dequantize_row_aq3(const block_aq3 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
-    aq_dequantize_row(AQ_TYPE_AQ3, x, y, k);
-}
+void quantize_row_aq3_ref(const float * GGML_RESTRICT x, block_aq3 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ3, x, y, k); }
+void dequantize_row_aq3(const block_aq3 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ3, x, y, k); }
 size_t quantize_aq3(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
-    if (!imatrix) {
-        aq_quantize_row(AQ_TYPE_AQ3, src, dst, (int64_t)nrows * n_per_row);
-    } else {
-        size_t row_size = (size_t)(n_per_row / 128) * sizeof(block_aq3);
-        for (int64_t r = 0; r < nrows; ++r) {
-            aq_quantize_row_imatrix(AQ_TYPE_AQ3, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
-        }
-    }
-    return (size_t)nrows * (size_t)(n_per_row / 128) * sizeof(block_aq3);
+    return aq_quantize_dispatch(AQ_TYPE_AQ3, src, dst, nrows, n_per_row, imatrix);
 }
-void quantize_row_aq3s8_ref(const float * GGML_RESTRICT x, block_aq3s8 * GGML_RESTRICT y, int64_t k) {
-    aq_quantize_row(AQ_TYPE_AQ3S8, x, y, k);
-}
-void dequantize_row_aq3s8(const block_aq3s8 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
-    aq_dequantize_row(AQ_TYPE_AQ3S8, x, y, k);
-}
+void quantize_row_aq3s8_ref(const float * GGML_RESTRICT x, block_aq3s8 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ3S8, x, y, k); }
+void dequantize_row_aq3s8(const block_aq3s8 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ3S8, x, y, k); }
 size_t quantize_aq3s8(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
-    if (!imatrix) {
-        aq_quantize_row(AQ_TYPE_AQ3S8, src, dst, (int64_t)nrows * n_per_row);
-    } else {
-        size_t row_size = (size_t)(n_per_row / 128) * sizeof(block_aq3s8);
-        for (int64_t r = 0; r < nrows; ++r) {
-            aq_quantize_row_imatrix(AQ_TYPE_AQ3S8, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
-        }
-    }
-    return (size_t)nrows * (size_t)(n_per_row / 128) * sizeof(block_aq3s8);
+    return aq_quantize_dispatch(AQ_TYPE_AQ3S8, src, dst, nrows, n_per_row, imatrix);
 }
-void quantize_row_aq4_ref(const float * GGML_RESTRICT x, block_aq4 * GGML_RESTRICT y, int64_t k) {
-    aq_quantize_row(AQ_TYPE_AQ4, x, y, k);
-}
-void dequantize_row_aq4(const block_aq4 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
-    aq_dequantize_row(AQ_TYPE_AQ4, x, y, k);
-}
+void quantize_row_aq4_ref(const float * GGML_RESTRICT x, block_aq4 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ4, x, y, k); }
+void dequantize_row_aq4(const block_aq4 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ4, x, y, k); }
 size_t quantize_aq4(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
-    if (!imatrix) {
-        aq_quantize_row(AQ_TYPE_AQ4, src, dst, (int64_t)nrows * n_per_row);
-    } else {
-        size_t row_size = (size_t)(n_per_row / 32) * sizeof(block_aq4);
-        for (int64_t r = 0; r < nrows; ++r) {
-            aq_quantize_row_imatrix(AQ_TYPE_AQ4, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
-        }
-    }
-    return (size_t)nrows * (size_t)(n_per_row / 32) * sizeof(block_aq4);
+    return aq_quantize_dispatch(AQ_TYPE_AQ4, src, dst, nrows, n_per_row, imatrix);
 }
-void quantize_row_aq4s8_ref(const float * GGML_RESTRICT x, block_aq4s8 * GGML_RESTRICT y, int64_t k) {
-    aq_quantize_row(AQ_TYPE_AQ4S8, x, y, k);
-}
-void dequantize_row_aq4s8(const block_aq4s8 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
-    aq_dequantize_row(AQ_TYPE_AQ4S8, x, y, k);
-}
+void quantize_row_aq4s8_ref(const float * GGML_RESTRICT x, block_aq4s8 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ4S8, x, y, k); }
+void dequantize_row_aq4s8(const block_aq4s8 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ4S8, x, y, k); }
 size_t quantize_aq4s8(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
-    if (!imatrix) {
-        aq_quantize_row(AQ_TYPE_AQ4S8, src, dst, (int64_t)nrows * n_per_row);
-    } else {
-        size_t row_size = (size_t)(n_per_row / 32) * sizeof(block_aq4s8);
-        for (int64_t r = 0; r < nrows; ++r) {
-            aq_quantize_row_imatrix(AQ_TYPE_AQ4S8, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
-        }
-    }
-    return (size_t)nrows * (size_t)(n_per_row / 32) * sizeof(block_aq4s8);
+    return aq_quantize_dispatch(AQ_TYPE_AQ4S8, src, dst, nrows, n_per_row, imatrix);
 }
-void quantize_row_aq5_ref(const float * GGML_RESTRICT x, block_aq5 * GGML_RESTRICT y, int64_t k) {
-    aq_quantize_row(AQ_TYPE_AQ5, x, y, k);
-}
-void dequantize_row_aq5(const block_aq5 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
-    aq_dequantize_row(AQ_TYPE_AQ5, x, y, k);
-}
+void quantize_row_aq5_ref(const float * GGML_RESTRICT x, block_aq5 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ5, x, y, k); }
+void dequantize_row_aq5(const block_aq5 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ5, x, y, k); }
 size_t quantize_aq5(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
-    if (!imatrix) {
-        aq_quantize_row(AQ_TYPE_AQ5, src, dst, (int64_t)nrows * n_per_row);
-    } else {
-        size_t row_size = (size_t)(n_per_row / 128) * sizeof(block_aq5);
-        for (int64_t r = 0; r < nrows; ++r) {
-            aq_quantize_row_imatrix(AQ_TYPE_AQ5, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
-        }
-    }
-    return (size_t)nrows * (size_t)(n_per_row / 128) * sizeof(block_aq5);
+    return aq_quantize_dispatch(AQ_TYPE_AQ5, src, dst, nrows, n_per_row, imatrix);
 }
 void quantize_row_aq2h_ref(const float * GGML_RESTRICT x, block_aq2 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ2H, x, y, k); }
 void dequantize_row_aq2h(const block_aq2 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ2H, x, y, k); }
 size_t quantize_aq2h(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
-    if (!imatrix) { aq_quantize_row(AQ_TYPE_AQ2H, src, dst, (int64_t)nrows * n_per_row); }
-    else {
-        size_t row_size = (size_t)(n_per_row / 128) * sizeof(block_aq2);
-        for (int64_t r = 0; r < nrows; ++r) aq_quantize_row_imatrix(AQ_TYPE_AQ2H, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
-    }
-    return (size_t)nrows * (size_t)(n_per_row / 128) * sizeof(block_aq2);
+    return aq_quantize_dispatch(AQ_TYPE_AQ2H, src, dst, nrows, n_per_row, imatrix);
 }
 void quantize_row_aq2s8h_ref(const float * GGML_RESTRICT x, block_aq2s8 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ2S8H, x, y, k); }
 void dequantize_row_aq2s8h(const block_aq2s8 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ2S8H, x, y, k); }
 size_t quantize_aq2s8h(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
-    if (!imatrix) { aq_quantize_row(AQ_TYPE_AQ2S8H, src, dst, (int64_t)nrows * n_per_row); }
-    else {
-        size_t row_size = (size_t)(n_per_row / 128) * sizeof(block_aq2s8);
-        for (int64_t r = 0; r < nrows; ++r) aq_quantize_row_imatrix(AQ_TYPE_AQ2S8H, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
-    }
-    return (size_t)nrows * (size_t)(n_per_row / 128) * sizeof(block_aq2s8);
+    return aq_quantize_dispatch(AQ_TYPE_AQ2S8H, src, dst, nrows, n_per_row, imatrix);
 }
 void quantize_row_aq2t_ref(const float * GGML_RESTRICT x, block_aq2 * GGML_RESTRICT y, int64_t k) { aq_quantize_row(AQ_TYPE_AQ2T, x, y, k); }
 void dequantize_row_aq2t(const block_aq2 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) { aq_dequantize_row(AQ_TYPE_AQ2T, x, y, k); }
 size_t quantize_aq2t(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix) {
-    if (!imatrix) { aq_quantize_row(AQ_TYPE_AQ2T, src, dst, (int64_t)nrows * n_per_row); }
-    else {
-        size_t row_size = (size_t)(n_per_row / 128) * sizeof(block_aq2);
-        for (int64_t r = 0; r < nrows; ++r) aq_quantize_row_imatrix(AQ_TYPE_AQ2T, src + r * n_per_row, (uint8_t *)dst + (size_t)r * row_size, n_per_row, imatrix);
-    }
-    return (size_t)nrows * (size_t)(n_per_row / 128) * sizeof(block_aq2);
+    return aq_quantize_dispatch(AQ_TYPE_AQ2T, src, dst, nrows, n_per_row, imatrix);
 }
