@@ -5820,6 +5820,9 @@ static aq_cuda_quantize_fn_t g_aq_cuda_quantize_hook = NULL;
 void aq_register_cuda_quantize_hook(aq_cuda_quantize_fn_t fn) {
     g_aq_cuda_quantize_hook = fn;
 }
+int aq_has_cuda_quantize_hook(void) {
+    return g_aq_cuda_quantize_hook != NULL;
+}
 
 static size_t aq_quantize_dispatch(enum aq_type t, const float * GGML_RESTRICT src, void * GGML_RESTRICT dst,
                                    int64_t nrows, int64_t n_per_row, const float * imatrix) {

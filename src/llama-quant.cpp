@@ -4,6 +4,8 @@
 #include "llama-ext.h"
 #include "llama-quant.h"
 
+extern "C" int aq_has_cuda_quantize_hook(void);
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -823,8 +825,13 @@ static size_t llama_tensor_quantize_impl(ggml_type new_type,
         return imatrix ? imatrix + (row_global / nrows_per_expert) * n_per_row : nullptr;
     };
 
-    if (nthread < 2) {
-        // single-thread
+    const bool use_aq_gpu = aq_has_cuda_quantize_hook() && (
+        new_type == GGML_TYPE_AQ1 || new_type == GGML_TYPE_AQ2 || new_type == GGML_TYPE_AQ2S8 ||
+        new_type == GGML_TYPE_AQ3 || new_type == GGML_TYPE_AQ3S8 || new_type == GGML_TYPE_AQ4 ||
+        new_type == GGML_TYPE_AQ4S8 || new_type == GGML_TYPE_AQ5 ||
+        new_type == GGML_TYPE_AQ2H || new_type == GGML_TYPE_AQ2S8H || new_type == GGML_TYPE_AQ2T);
+    if (nthread < 2 || use_aq_gpu) {
+        // single-thread (or whole-tensor GPU AQ dispatch)
         size_t new_size = 0;
         for (int64_t row = 0; row < nrows;) {
             const int64_t row_global = first_row + row;

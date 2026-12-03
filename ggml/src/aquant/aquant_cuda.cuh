@@ -558,7 +558,7 @@ __device__ static inline void aq_dev_quantize_general_block(int t, const float *
     float best_err = 1e30f;
     uint16_t best_d16 = 0;
     uint8_t best_sq[16] = {0};
-    int best_codes[128];
+    uint8_t best_codes[128];
     for (int i = 0; i < qk; ++i) best_codes[i] = 0;
 
     for (int ci = 0; ci < nclips; ++ci) {
@@ -578,7 +578,7 @@ __device__ static inline void aq_dev_quantize_general_block(int t, const float *
             eff[g] = df * AQ_DEV_SUB16[q];
         }
 
-        int codes[128];
+        uint8_t codes[128];
         for (int it = 0; it < 2; ++it) {
             for (int g = 0; g < ng; ++g) {
                 float num = 0.0f, den = 0.0f, e = eff[g];
@@ -586,7 +586,7 @@ __device__ static inline void aq_dev_quantize_general_block(int t, const float *
                     int idx = g * gsize + j;
                     float w = xb[idx];
                     int c = aq_dev_encode_val(t, (e > 0.0f) ? (w / e) : 0.0f);
-                    codes[idx] = c;
+                    codes[idx] = (uint8_t)c;
                     float qv = aq_dev_book_val(t, c);
                     num += w_imp[idx] * w * qv;
                     den += w_imp[idx] * qv * qv;
@@ -660,7 +660,7 @@ __device__ static inline void aq_dev_quantize_general_block(int t, const float *
         float e = best_df * AQ_DEV_SUB16[best_sq[g]];
         for (int j = 0; j < gsize; ++j) {
             int idx = g * gsize + j;
-            best_codes[idx] = aq_dev_encode_val(t, (e > 0.0f) ? (xb[idx] / e) : 0.0f);
+            best_codes[idx] = (uint8_t)aq_dev_encode_val(t, (e > 0.0f) ? (xb[idx] / e) : 0.0f);
         }
     }
 

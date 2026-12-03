@@ -7152,6 +7152,7 @@ static int aq_cuda_quantize_impl(int aq_type, const float * src, void * dst,
     static float * d_imat = nullptr;
     static size_t cap_src = 0, cap_dst = 0, cap_imat = 0;
     static cudaStream_t stream = nullptr;
+    static cudaEvent_t sync_ev = nullptr;
 
     const enum aq_type t = (enum aq_type)aq_type;
     const int qk = (t == AQ_TYPE_AQ4 || t == AQ_TYPE_AQ4S8) ? 32 : 128;
@@ -7166,6 +7167,7 @@ static int aq_cuda_quantize_impl(int aq_type, const float * src, void * dst,
     std::lock_guard<std::mutex> lock(aq_mtx);
     if (cudaSetDevice(0) != cudaSuccess) return -1;
     if (!stream && cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking) != cudaSuccess) return -1;
+    if (!sync_ev && cudaEventCreateWithFlags(&sync_ev, cudaEventBlockingSync | cudaEventDisableTiming) != cudaSuccess) return -1;
 
     if (need_src > cap_src) {
         if (d_src) cudaFree(d_src);
@@ -7190,7 +7192,8 @@ static int aq_cuda_quantize_impl(int aq_type, const float * src, void * dst,
     if (imatrix && cudaMemcpyAsync(d_imat, imatrix, need_imat, cudaMemcpyHostToDevice, stream) != cudaSuccess) return -1;
     aq_quantize_cuda(t, d_src, d_dst, total_elems, imatrix ? d_imat : nullptr, n_per_row, stream);
     if (cudaMemcpyAsync(dst, d_dst, need_dst, cudaMemcpyDeviceToHost, stream) != cudaSuccess) return -1;
-    if (cudaStreamSynchronize(stream) != cudaSuccess) return -1;
+    if (cudaEventRecord(sync_ev, stream) != cudaSuccess) return -1;
+    if (cudaEventSynchronize(sync_ev) != cudaSuccess) return -1;
     return (cudaGetLastError() == cudaSuccess) ? 0 : -1;
 }
 
