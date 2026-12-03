@@ -3173,6 +3173,13 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_examples({LLAMA_EXAMPLE_IMATRIX}));
     add_opt(common_arg(
+        {"--min-expert-tokens"}, "N",
+        string_format("minimum tokens per MoE expert; under-sampled experts blend with layer mean (default: %d)", params.min_expert_tokens),
+        [](common_params & params, int value) {
+            params.min_expert_tokens = std::max(0, value);
+        }
+    ).set_examples({LLAMA_EXAMPLE_IMATRIX}));
+    add_opt(common_arg(
         {"--save-frequency"}, "N",
         string_format("save an imatrix copy every N iterations (default: %d)", params.n_save_freq),
         [](common_params & params, int value) {

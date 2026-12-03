@@ -758,6 +758,66 @@ bool IMatrixCollector::collect_imatrix(struct ggml_tensor * t, bool ask, void * 
     return true;
 }
 
+
+static Stats apply_min_expert_tokens(const Stats & src, int32_t min_tokens) {
+    if (min_tokens <= 0 || src.counts.size() <= 1 || src.values.empty()) {
+        return src;
+    }
+    const int32_t nmat = (int32_t) src.counts.size();
+    const int32_t nval = (int32_t) src.values.size();
+    const int32_t ne0 = nval / nmat;
+    if (ne0 <= 0) {
+        return src;
+    }
+    int64_t total_count = 0;
+    bool needs_fill = false;
+    for (int32_t e = 0; e < nmat; ++e) {
+        total_count += src.counts[e];
+        if (src.counts[e] < min_tokens) {
+            needs_fill = true;
+        }
+    }
+    if (!needs_fill || total_count <= 0) {
+        return src;
+    }
+
+    Stats out = src;
+    std::vector<double> mean_val(ne0, 0.0);
+    std::vector<double> mean_act;
+    const bool has_act = out.activations.size() == out.values.size();
+    if (has_act) {
+        mean_act.assign(ne0, 0.0);
+    }
+    for (int32_t e = 0; e < nmat; ++e) {
+        if (src.counts[e] <= 0) { continue; }
+        const float * v = src.values.data() + (size_t)e * ne0;
+        for (int32_t j = 0; j < ne0; ++j) { mean_val[j] += v[j]; }
+        if (has_act) {
+            const float * a = src.activations.data() + (size_t)e * ne0;
+            for (int32_t j = 0; j < ne0; ++j) { mean_act[j] += a[j]; }
+        }
+    }
+    const double inv_c = 1.0 / (double)total_count;
+    for (int32_t j = 0; j < ne0; ++j) { mean_val[j] *= inv_c; }
+    if (has_act) {
+        for (int32_t j = 0; j < ne0; ++j) { mean_act[j] *= inv_c; }
+    }
+
+    for (int32_t e = 0; e < nmat; ++e) {
+        if (out.counts[e] < min_tokens) {
+            const int32_t need = min_tokens - out.counts[e];
+            float * v = out.values.data() + (size_t)e * ne0;
+            for (int32_t j = 0; j < ne0; ++j) { v[j] += (float)(need * mean_val[j]); }
+            if (has_act) {
+                float * a = out.activations.data() + (size_t)e * ne0;
+                for (int32_t j = 0; j < ne0; ++j) { a[j] += (float)(need * mean_act[j]); }
+            }
+            out.counts[e] += need;
+        }
+    }
+    return out;
+}
+
 void IMatrixCollector::save_imatrix_legacy(int32_t ncall) const {
     auto fname = m_params.out_file;
 
@@ -816,7 +876,7 @@ void IMatrixCollector::save_imatrix_legacy(int32_t ncall) const {
     std::ofstream out(fname, std::ios::binary);
     out.write((const char *) &n_entries, sizeof(n_entries));
     for (const auto & name : to_store) {
-        const auto & stat = m_stats.at(name);
+        const Stats stat = apply_min_expert_tokens(m_stats.at(name), m_params.min_expert_tokens);
         const int32_t len = name.size();
         out.write((const char *) &len, sizeof(len));
         out.write(name.c_str(), len);
@@ -963,7 +1023,7 @@ void IMatrixCollector::save_imatrix(int32_t n_chunk) const {
     }
 
     for (const auto & name : to_store) {
-        const auto & stat = m_stats.at(name);
+        const Stats stat = apply_min_expert_tokens(m_stats.at(name), m_params.min_expert_tokens);
         const int32_t nval = (int32_t) stat.values.size();
         const int32_t nmat = (int32_t) stat.counts.size();
         if (nval > 0 && nmat > 0) {
